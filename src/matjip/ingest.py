@@ -26,13 +26,20 @@ TONEMAP = (
 )
 
 
-def video_filter(clip: ClipInfo) -> str:
-    """클립 하나에 쓸 ffmpeg filter_complex 문자열 (입력 [0:v] → 출력 [v])."""
+def video_filter(clip: ClipInfo, hw_frames: bool = False, out_pix: str = "yuv420p") -> str:
+    """클립 하나에 쓸 ffmpeg filter_complex 문자열 (입력 [0:v] → 출력 [v]).
+
+    hw_frames=True 면 그래픽 메모리의 디코딩 프레임을 먼저 일반 메모리로 내려받는다.
+    """
     pre = f"[0:{clip.video_index}]"
-    chain = [TONEMAP] if clip.hdr else []
+    chain = []
+    if hw_frames:
+        chain += ["hwdownload", f"format={'p010le' if clip.bit_depth > 8 else 'nv12'}"]
+    if clip.hdr:
+        chain.append(TONEMAP)
     chain.append("format=yuv420p")
     head = pre + ",".join(chain)
-    tail = f"fps={FPS},setsar=1,format=yuv420p[v]"
+    tail = f"fps={FPS},setsar=1,format={out_pix}[v]"
     if clip.vertical:
         return (
             f"{head},split=2[bgsrc][fgsrc];"
@@ -47,18 +54,26 @@ def video_filter(clip: ClipInfo) -> str:
     )
 
 
-def ffmpeg_command(clip: ClipInfo, out: Path, hwaccel: str | None = None) -> list[str]:
+ENCODERS = {
+    "libx264": ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20"],
+    "h264_qsv": ["-c:v", "h264_qsv", "-preset", "veryfast", "-global_quality", "21", "-look_ahead", "0"],
+}
+
+
+def ffmpeg_command(clip: ClipInfo, out: Path, hwaccel: str | None = None,
+                   encoder: str = "libx264") -> list[str]:
     cmd = ["ffmpeg", "-y", "-v", "error"]
     if hwaccel:
-        # 하드웨어로 디코딩하고 프레임은 일반 메모리로 받아 필터(회전·톤매핑)는 그대로 쓴다
-        cmd += ["-hwaccel", hwaccel]
+        # 그래픽 칩으로 디코딩 → 필터 앞에서 일반 메모리로 내려받음 (회전·톤매핑·축소는 그대로)
+        cmd += ["-hwaccel", hwaccel, "-hwaccel_output_format", hwaccel]
     cmd += ["-i", str(clip.path)]
     if not clip.has_audio:
         cmd += ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"]
-    cmd += ["-filter_complex", video_filter(clip), "-map", "[v]"]
+    out_pix = "nv12" if encoder.endswith("_qsv") else "yuv420p"
+    cmd += ["-filter_complex", video_filter(clip, bool(hwaccel), out_pix), "-map", "[v]"]
     cmd += ["-map", "0:a:0"] if clip.has_audio else ["-map", "1:a:0", "-shortest"]
     cmd += [
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+        *ENCODERS[encoder],
         "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2",
         "-movflags", "+faststart", "-map_metadata", "-1",
         str(out),
@@ -66,24 +81,30 @@ def ffmpeg_command(clip: ClipInfo, out: Path, hwaccel: str | None = None) -> lis
     return cmd
 
 
-def hwaccel_candidates() -> list[str | None]:
-    """MATJIP_HWACCEL=auto(기본)면 인텔 QSV를 먼저 시도하고 실패하면 CPU로."""
+def hwaccel_candidates() -> list[tuple[str | None, str]]:
+    """(디코딩 가속, 인코더) 시도 순서.
+
+    MATJIP_HWACCEL=auto(기본): QSV 디코딩+QSV 인코딩 → QSV 디코딩+CPU 인코딩 → CPU만
+    MATJIP_HWACCEL=qsv-decode: QSV 디코딩+CPU 인코딩 → CPU만
+    MATJIP_HWACCEL=none: CPU만
+    """
     mode = os.getenv("MATJIP_HWACCEL", "auto").lower()
+    cpu = (None, "libx264")
     if mode in {"none", "cpu", "off"}:
-        return [None]
-    if mode == "auto":
-        return ["qsv", None]
-    return [mode, None]
+        return [cpu]
+    if mode == "qsv-decode":
+        return [("qsv", "libx264"), cpu]
+    return [("qsv", "h264_qsv"), ("qsv", "libx264"), cpu]
 
 
 def convert(clip: ClipInfo, out: Path) -> str:
     """변환에 성공한 방식을 돌려준다."""
     last_error = ""
-    for accel in hwaccel_candidates():
-        result = subprocess.run(ffmpeg_command(clip, out, accel), capture_output=True, text=True,
+    for accel, encoder in hwaccel_candidates():
+        result = subprocess.run(ffmpeg_command(clip, out, accel, encoder), capture_output=True, text=True,
                                 encoding="utf-8", errors="replace")
         if result.returncode == 0:
-            return accel or "cpu"
+            return f"{accel or 'cpu'} 디코딩 + {encoder}"
         last_error = result.stderr.strip()[-500:]
         out.unlink(missing_ok=True)
     raise RuntimeError(f"{clip.path.name} 변환 실패: {last_error}")

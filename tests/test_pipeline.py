@@ -72,13 +72,17 @@ def test_clean_clamps_and_sorts():
 
 def test_hwaccel_flag_and_candidates(monkeypatch):
     from matjip.ingest import hwaccel_candidates
-    cmd = ffmpeg_command(_clip(), Path("o.mp4"), "qsv")
+    cmd = ffmpeg_command(_clip(bit_depth=10), Path("o.mp4"), "qsv", "h264_qsv")
     assert cmd[cmd.index("-hwaccel") + 1] == "qsv" and cmd.index("-hwaccel") < cmd.index("-i")
-    assert "-hwaccel" not in ffmpeg_command(_clip(), Path("o.mp4"))
+    graph = cmd[cmd.index("-filter_complex") + 1]
+    assert graph.startswith("[0:0]hwdownload,format=p010le") and graph.endswith("format=nv12[v]")
+    assert "h264_qsv" in cmd
+    plain = ffmpeg_command(_clip(), Path("o.mp4"))
+    assert "-hwaccel" not in plain and "hwdownload" not in plain[plain.index("-filter_complex") + 1]
     monkeypatch.setenv("MATJIP_HWACCEL", "auto")
-    assert hwaccel_candidates() == ["qsv", None]
+    assert hwaccel_candidates() == [("qsv", "h264_qsv"), ("qsv", "libx264"), (None, "libx264")]
     monkeypatch.setenv("MATJIP_HWACCEL", "none")
-    assert hwaccel_candidates() == [None]
+    assert hwaccel_candidates() == [(None, "libx264")]
 
 
 def test_markdown_with_overview():
