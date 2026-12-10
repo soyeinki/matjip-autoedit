@@ -14,7 +14,10 @@ PowerShell을 열고 순서대로 실행하세요.
 winget install -e --id Python.Python.3.12
 winget install -e --id Gyan.FFmpeg
 winget install -e --id Git.Git
+winget install -e --id Microsoft.VCRedist.2015+.x64
 ```
+
+마지막 줄은 Visual C++ 런타임 업데이트입니다. 런타임이 오래되면 Whisper 모델을 불러올 때 프로그램이 멈출 수 있습니다(관리자 권한 창이 한 번 뜹니다).
 
 설치 후 **PowerShell을 닫았다가 다시 열어야** PATH가 반영됩니다. 확인:
 

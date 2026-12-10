@@ -52,6 +52,7 @@ def _claude() -> str:
 
 
 def run() -> int:
+    load_settings()  # .env와 기본 환경 변수를 먼저 불러온다
     print("맛집 자동편집 환경 점검\n")
     results = [
         _check("파이썬", _python),
