@@ -55,8 +55,8 @@ def video_filter(clip: ClipInfo, hw_frames: bool = False, out_pix: str = "yuv420
 
 
 ENCODERS = {
-    "libx264": ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20"],
-    "h264_qsv": ["-c:v", "h264_qsv", "-preset", "veryfast", "-global_quality", "21", "-look_ahead", "0"],
+    "libx264": ["-c:v", "libx264", "-preset:v", "veryfast", "-crf:v", "20"],
+    "h264_qsv": ["-c:v", "h264_qsv", "-preset:v", "veryfast", "-global_quality:v", "21", "-look_ahead:v", "0"],
 }
 
 

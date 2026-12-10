@@ -96,3 +96,11 @@ def test_markdown_with_overview():
     assert "가게: 유가장" in md and "- 짬뽕 (클립 05)" in md
     assert "1. 클립 05 0.0~3.0초" in md and "03, 04 → 04" in md
     assert "얼굴이 보이는 클립: 05" in md
+
+
+def test_video_options_do_not_leak_into_audio():
+    for enc in ("libx264", "h264_qsv"):
+        cmd = ffmpeg_command(_clip(), Path("o.mp4"), "qsv" if enc == "h264_qsv" else None, enc)
+        assert cmd[cmd.index("-b:a") + 1] == "192k"
+        for opt in ("-preset", "-crf", "-global_quality", "-look_ahead"):
+            assert opt not in cmd, f"{opt} 에 :v 가 빠짐"
