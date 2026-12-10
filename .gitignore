@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.egg-info/
+.env
+.pytest_cache/
+# 영상·작업 파일은 저장소에 올리지 않음
+work/
+*.mp4
+*.mov
+*.MP4
+*.MOV
+*.m4a
+*.wav

@@ -1,0 +1,85 @@
+# 맛집 유튜브 자동편집 (matjip)
+
+오즈모 포켓 4·아이폰으로 찍은 맛집 영상을 폴더에 넣으면 장면 분석 → 내레이션 대본 → 녹음 정리·자막 → 컷 배치 → 쇼츠·썸네일·제목까지 자동으로 만드는 파이프라인입니다. 전체 계획은 계획 문서를 참고하세요.
+
+지금은 **1단계(환경 준비)** 상태입니다. `matjip doctor`로 설치를 점검하고, `matjip probe`로 촬영 폴더의 클립 정보를 볼 수 있습니다.
+
+## 윈도우 설치 가이드
+
+PowerShell을 열고 순서대로 실행하세요.
+
+### 1. 기본 도구 설치
+
+```powershell
+winget install -e --id Python.Python.3.12
+winget install -e --id Gyan.FFmpeg
+winget install -e --id Git.Git
+```
+
+설치 후 **PowerShell을 닫았다가 다시 열어야** PATH가 반영됩니다. 확인:
+
+```powershell
+python --version   # 3.12.x
+ffmpeg -version    # 첫 줄에 버전이 나오면 OK
+```
+
+### 2. 코드 받기와 가상환경
+
+```powershell
+cd ~\Documents
+git clone https://github.com/soyeinki/matjip-autoedit.git
+cd matjip-autoedit
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -e ".[dev]"
+```
+
+`Activate.ps1` 실행이 막히면 한 번만 아래를 실행하세요.
+
+```powershell
+Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+```
+
+### 3. Claude API 연결
+
+둘 중 하나를 고르세요.
+
+- **브라우저 로그인(권장)**: Anthropic CLI(`ant`)를 설치한 뒤 `ant auth login` 을 실행하면 키 없이 연결됩니다. 이 계정은 claude.ai 계정과 별개인 Claude Console 계정입니다.
+- **API 키**: [Claude Console](https://platform.claude.com)에서 키를 만들고, `.env.example` 을 `.env` 로 복사해 `ANTHROPIC_API_KEY=` 뒤에 붙여 넣습니다.
+
+```powershell
+copy .env.example .env
+notepad .env
+```
+
+`.env` 는 `.gitignore` 에 들어 있어 GitHub에 올라가지 않습니다.
+
+### 4. 점검
+
+```powershell
+matjip doctor
+```
+
+처음 실행하면 Whisper 모델(수십 MB)을 내려받느라 1~2분 걸립니다. 네 항목이 모두 `[OK]` 면 1단계 완료입니다.
+
+### 5. 촬영본 확인
+
+오즈모 SD카드와 아이폰(USB 또는 iCloud 사진)에서 영상을 한 폴더에 모은 뒤:
+
+```powershell
+matjip probe "D:\맛집\2026-12-10_가게이름"
+```
+
+기기, 해상도, fps, 길이, HDR 여부가 나옵니다. 두 기기의 fps가 다르거나 아이폰이 HDR이면 2단계에서 자동으로 맞춥니다.
+
+## 이 노트북(X1 카본) 기준 메모
+
+- NVIDIA 그래픽카드가 없어 Whisper는 CPU로 돌립니다. 기본값 `medium` 모델 기준 내레이션 10분 분량에 몇 분 정도 걸릴 것으로 예상하며, 실제 속도는 첫 영상으로 확인합니다. 너무 느리면 `.env` 에서 `MATJIP_WHISPER_MODEL=small` 로 바꾸세요.
+- 촬영 원본과 작업 파일(`work/`)은 저장소에 올리지 않습니다.
+
+## 명령 요약
+
+| 명령 | 하는 일 |
+| --- | --- |
+| `matjip doctor` | 파이썬, ffmpeg, Whisper, Claude API 연결 점검 |
+| `matjip probe <폴더>` | 폴더 안 클립의 기기·해상도·fps·길이·HDR 표시 |
