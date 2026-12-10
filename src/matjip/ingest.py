@@ -115,14 +115,41 @@ def order_clips(clips: list[ClipInfo]) -> list[ClipInfo]:
     return sorted(clips, key=lambda c: (c.created or "~", c.path.name))
 
 
-def run(source: Path, name: str | None = None, force: bool = False) -> Shoot:
+def _clear_stale(shoot: Shoot, keep: set[str]) -> None:
+    """이번 목록에 없는 예전 변환 클립·프레임과, 목록이 바뀌어 맞지 않게 된 장면 분석을 지운다."""
+    removed = False
+    for f in shoot.clips_dir.glob("*.mp4"):
+        if f.name not in keep:
+            f.unlink()
+            removed = True
+    if shoot.frames_dir.exists():
+        stems = {Path(k).stem for k in keep}
+        for f in shoot.frames_dir.glob("*.jpg"):
+            if f.stem.rsplit("_", 1)[0] not in stems:
+                f.unlink()
+                removed = True
+    if removed:
+        for f in (shoot.scenes_path, shoot.scenes_md_path):
+            f.unlink(missing_ok=True)
+        print("클립 목록이 바뀌어 예전 변환 파일과 장면 분석을 지웠습니다. analyze를 다시 실행하세요.")
+
+
+def run(source: Path, name: str | None = None, force: bool = False,
+        include_vertical: bool = False) -> Shoot:
     if not shutil.which("ffmpeg"):
         raise RuntimeError("ffmpeg를 찾을 수 없습니다.")
     shoot = Shoot(name or source.resolve().name)
     shoot.clips_dir.mkdir(parents=True, exist_ok=True)
     clips = order_clips([probe(p) for p in find_clips(source)])
+    if not include_vertical:
+        skipped = [c for c in clips if c.vertical]
+        clips = [c for c in clips if not c.vertical]
+        for c in skipped:
+            print(f"세로 영상이라 제외: {c.path.name} (포함하려면 --include-vertical)")
     if not clips:
-        raise RuntimeError(f"{source} 에 영상 파일이 없습니다.")
+        raise RuntimeError(f"{source} 에 쓸 수 있는 영상 파일이 없습니다.")
+    planned = {f"{i:02d}_{c.path.stem}.mp4" for i, c in enumerate(clips, start=1)}
+    _clear_stale(shoot, planned)
 
     entries = []
     for i, clip in enumerate(clips, start=1):

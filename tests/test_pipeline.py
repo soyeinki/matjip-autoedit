@@ -104,3 +104,25 @@ def test_video_options_do_not_leak_into_audio():
         assert cmd[cmd.index("-b:a") + 1] == "192k"
         for opt in ("-preset", "-crf", "-global_quality", "-look_ahead"):
             assert opt not in cmd, f"{opt} 에 :v 가 빠짐"
+
+
+def test_ingest_skips_vertical_and_clears_stale(tmp_path, monkeypatch):
+    import matjip.ingest as ing
+    from matjip.workspace import Shoot
+    monkeypatch.setenv("MATJIP_WORK_DIR", str(tmp_path / "work"))
+    src = tmp_path / "raw"
+    src.mkdir()
+    for n in ("a.mp4", "b.mp4"):
+        (src / n).write_bytes(b"")
+    infos = {"a.mp4": _clip(path=src / "a.mp4", width=1728, height=3072, created="1"),
+             "b.mp4": _clip(path=src / "b.mp4", created="2")}
+    monkeypatch.setattr(ing, "probe", lambda p: infos[p.name])
+    monkeypatch.setattr(ing, "convert", lambda clip, out: out.write_bytes(b"x") or "cpu")
+    shoot = Shoot("t")
+    shoot.clips_dir.mkdir(parents=True)
+    (shoot.clips_dir / "01_a.mp4").write_bytes(b"old")
+    shoot.scenes_path.write_text("{}", encoding="utf-8")
+    ing.run(src, "t")
+    assert sorted(f.name for f in shoot.clips_dir.iterdir()) == ["01_b.mp4"]
+    assert not shoot.scenes_path.exists()
+    assert [c["file"] for c in shoot.load_manifest()["clips"]] == ["01_b.mp4"]

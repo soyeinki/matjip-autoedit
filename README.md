@@ -86,7 +86,7 @@ matjip probe "D:\맛집\2026-12-10_가게이름"
 | --- | --- |
 | `matjip doctor` | 파이썬, ffmpeg, Whisper, Claude API 연결 점검 |
 | `matjip probe <폴더>` | 폴더 안 클립의 기기·해상도·fps·길이·회전·비트·HDR 표시 |
-| `matjip ingest <폴더> --name <작업이름>` | 클립을 촬영 순서로 정렬하고 1920x1080·29.97fps·H.264로 통일. 세로 클립은 흐린 배경을 깐 가로 화면으로, HDR은 SDR로 변환 |
+| `matjip ingest <폴더> --name <작업이름>` | 클립을 촬영 순서로 정렬하고 1920x1080·29.97fps·H.264로 통일. 세로 영상은 기본으로 제외(`--include-vertical` 로 포함하면 흐린 배경을 깐 가로 화면으로 변환), HDR은 SDR로 변환 |
 | `matjip analyze <작업이름>` | 클립마다 대표 프레임을 Claude에게 보내 장면 목록(`work/<작업이름>/scenes.md`) 생성 |
 
 ## 2단계 사용 예

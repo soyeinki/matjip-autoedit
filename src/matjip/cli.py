@@ -37,6 +37,7 @@ def main(argv: list[str] | None = None) -> int:
     i.add_argument("folder", type=Path, help="촬영 원본 폴더")
     i.add_argument("--name", help="작업 이름 (기본: 폴더 이름)")
     i.add_argument("--force", action="store_true", help="이미 변환한 클립도 다시 변환")
+    i.add_argument("--include-vertical", action="store_true", help="세로 영상도 포함 (기본은 제외)")
     a = sub.add_parser("analyze", help="Claude로 장면 목록 만들기")
     a.add_argument("name", help="ingest 때 쓴 작업 이름")
     a.add_argument("--force", action="store_true", help="이미 분석한 클립도 다시 분석")
@@ -47,7 +48,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "probe":
         return _probe(args.folder)
     if args.command == "ingest":
-        ingest.run(args.folder, args.name, args.force)
+        ingest.run(args.folder, args.name, args.force, args.include_vertical)
         return 0
     if args.command == "analyze":
         analyze.run(args.name, args.force)
