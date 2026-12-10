@@ -1,0 +1,108 @@
+"""2단계-1: 원본 클립을 촬영 순서대로 정렬하고 하나의 형식으로 맞춘다.
+
+- 1920x1080, 29.97fps 고정(CFR), 8비트 H.264, AAC 48kHz 스테레오
+- 회전 정보(90/180/270도)는 ffmpeg 자동 회전으로 반영
+- 세로 클립은 흐린 배경을 깐 가로 화면으로 변환
+- 아이폰 HDR(HLG/PQ)은 SDR(BT.709)로 톤매핑
+"""
+
+from __future__ import annotations
+
+import shutil
+import subprocess
+from pathlib import Path
+
+from .media import ClipInfo, find_clips, probe
+from .workspace import Shoot, write_json
+
+WIDTH, HEIGHT = 1920, 1080
+FPS = "30000/1001"
+
+TONEMAP = (
+    "zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,"
+    "tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv"
+)
+
+
+def video_filter(clip: ClipInfo) -> str:
+    """클립 하나에 쓸 ffmpeg filter_complex 문자열 (입력 [0:v] → 출력 [v])."""
+    pre = f"[0:{clip.video_index}]"
+    chain = [TONEMAP] if clip.hdr else []
+    chain.append("format=yuv420p")
+    head = pre + ",".join(chain)
+    tail = f"fps={FPS},setsar=1,format=yuv420p[v]"
+    if clip.vertical:
+        return (
+            f"{head},split=2[bgsrc][fgsrc];"
+            f"[bgsrc]scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=increase,"
+            f"crop={WIDTH}:{HEIGHT},boxblur=30:2,eq=brightness=-0.08[bg];"
+            f"[fgsrc]scale=-2:{HEIGHT}[fg];"
+            f"[bg][fg]overlay=(W-w)/2:(H-h)/2,{tail}"
+        )
+    return (
+        f"{head},scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=decrease,"
+        f"pad={WIDTH}:{HEIGHT}:(ow-iw)/2:(oh-ih)/2,{tail}"
+    )
+
+
+def ffmpeg_command(clip: ClipInfo, out: Path) -> list[str]:
+    cmd = ["ffmpeg", "-y", "-v", "error", "-i", str(clip.path)]
+    if not clip.has_audio:
+        cmd += ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"]
+    cmd += ["-filter_complex", video_filter(clip), "-map", "[v]"]
+    cmd += ["-map", "0:a:0"] if clip.has_audio else ["-map", "1:a:0", "-shortest"]
+    cmd += [
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+        "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2",
+        "-movflags", "+faststart", "-map_metadata", "-1",
+        str(out),
+    ]
+    return cmd
+
+
+def order_clips(clips: list[ClipInfo]) -> list[ClipInfo]:
+    """촬영 시각 순서. 시각이 없으면 파일 이름 순서."""
+    return sorted(clips, key=lambda c: (c.created or "~", c.path.name))
+
+
+def run(source: Path, name: str | None = None, force: bool = False) -> Shoot:
+    if not shutil.which("ffmpeg"):
+        raise RuntimeError("ffmpeg를 찾을 수 없습니다.")
+    shoot = Shoot(name or source.resolve().name)
+    shoot.clips_dir.mkdir(parents=True, exist_ok=True)
+    clips = order_clips([probe(p) for p in find_clips(source)])
+    if not clips:
+        raise RuntimeError(f"{source} 에 영상 파일이 없습니다.")
+
+    entries = []
+    for i, clip in enumerate(clips, start=1):
+        out = shoot.clips_dir / f"{i:02d}_{clip.path.stem}.mp4"
+        label = f"[{i}/{len(clips)}] {clip.path.name} ({clip.device}, {clip.orientation}, {clip.duration:.1f}초)"
+        if out.exists() and not force:
+            print(f"{label} - 이미 변환됨, 건너뜀")
+        else:
+            print(f"{label} - 변환 중")
+            subprocess.run(ffmpeg_command(clip, out), check=True)
+        entries.append({
+            "id": f"{i:02d}",
+            "file": out.name,
+            "source": str(clip.path.resolve()),
+            "device": clip.device,
+            "orientation": clip.orientation,
+            "source_size": f"{clip.width}x{clip.height}",
+            "source_fps": clip.fps,
+            "hdr": clip.hdr,
+            "rotation": clip.rotation,
+            "duration": clip.duration,
+            "created": clip.created,
+        })
+
+    write_json(shoot.manifest_path, {
+        "name": shoot.name,
+        "source": str(source.resolve()),
+        "format": {"width": WIDTH, "height": HEIGHT, "fps": FPS},
+        "clips": entries,
+    })
+    total = sum(e["duration"] for e in entries)
+    print(f"\n완료: 클립 {len(entries)}개, 총 {total / 60:.1f}분 → {shoot.root}")
+    return shoot

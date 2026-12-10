@@ -1,4 +1,4 @@
-"""명령줄 진입점: `matjip doctor`, `matjip probe <폴더>`."""
+"""명령줄 진입점: doctor, probe, ingest, analyze."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import doctor
+from . import analyze, doctor, ingest
 from .media import find_clips, probe
 
 
@@ -15,12 +15,12 @@ def _probe(folder: Path) -> int:
     if not clips:
         print(f"{folder} 에 영상 파일이 없습니다.")
         return 1
-    print(f"{'파일':<28} {'기기':<6} {'해상도':<11} {'fps':>6} {'길이(초)':>8} {'방향':<3} HDR")
+    print(f"{'파일':<28} {'기기':<6} {'해상도':<11} {'fps':>6} {'길이(초)':>8} {'방향':<3} {'회전':>4} 비트 HDR")
     total = 0.0
     for path in clips:
         c = probe(path)
         total += c.duration
-        print(f"{path.name[:28]:<28} {c.device:<6} {c.width}x{c.height:<6} {c.fps:>6} {c.duration:>8} {c.orientation:<3} {'예' if c.hdr else '-'}")
+        print(f"{path.name[:28]:<28} {c.device:<6} {c.width}x{c.height:<6} {c.fps:>6} {c.duration:>8} {c.orientation:<3} {c.rotation:>4} {c.bit_depth:>3} {'예' if c.hdr else '-'}")
     print(f"\n클립 {len(clips)}개, 총 {total / 60:.1f}분")
     return 0
 
@@ -33,12 +33,25 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("doctor", help="설치 환경 점검")
     p = sub.add_parser("probe", help="촬영 폴더의 클립 정보 보기")
     p.add_argument("folder", type=Path)
+    i = sub.add_parser("ingest", help="원본 클립을 촬영 순서로 정렬하고 1080p 형식으로 통일")
+    i.add_argument("folder", type=Path, help="촬영 원본 폴더")
+    i.add_argument("--name", help="작업 이름 (기본: 폴더 이름)")
+    i.add_argument("--force", action="store_true", help="이미 변환한 클립도 다시 변환")
+    a = sub.add_parser("analyze", help="Claude로 장면 목록 만들기")
+    a.add_argument("name", help="ingest 때 쓴 작업 이름")
+    a.add_argument("--force", action="store_true", help="이미 분석한 클립도 다시 분석")
     args = parser.parse_args(argv)
 
     if args.command == "doctor":
         return doctor.run()
     if args.command == "probe":
         return _probe(args.folder)
+    if args.command == "ingest":
+        ingest.run(args.folder, args.name, args.force)
+        return 0
+    if args.command == "analyze":
+        analyze.run(args.name, args.force)
+        return 0
     return 1
 
 

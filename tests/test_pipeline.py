@@ -1,0 +1,70 @@
+from pathlib import Path
+
+from matjip.analyze import clean, to_markdown
+from matjip.frames import sample_times
+from matjip.ingest import ffmpeg_command, order_clips, video_filter
+from matjip.media import ClipInfo, parse_probe
+
+
+def _clip(**kw):
+    base = dict(path=Path("a.mp4"), device="오즈모", width=3840, height=2160, fps=59.94,
+                duration=10.0, codec="hevc", hdr=False, created="2026-07-05T02:00:00Z")
+    base.update(kw)
+    return ClipInfo(**base)
+
+
+def test_parse_probe_skips_thumbnail_and_reads_rotation():
+    data = {
+        "format": {"duration": "12.5", "tags": {"creation_time": "2026-07-05T02:00:00Z"}},
+        "streams": [
+            {"index": 0, "codec_type": "video", "codec_name": "hevc", "width": 3072, "height": 1728,
+             "pix_fmt": "yuv420p10le", "avg_frame_rate": "60000/1001", "color_transfer": "bt709",
+             "tags": {"encoder": "DJI OsmoPocket4"},
+             "side_data_list": [{"side_data_type": "Display Matrix", "rotation": -90}]},
+            {"index": 1, "codec_type": "audio"},
+            {"index": 4, "codec_type": "video", "codec_name": "mjpeg", "width": 960, "height": 540,
+             "disposition": {"attached_pic": 1}},
+        ],
+    }
+    c = parse_probe(Path("x.mp4"), data)
+    assert c.video_index == 0
+    assert (c.width, c.height) == (1728, 3072) and c.vertical
+    assert c.rotation == 90 and c.bit_depth == 10 and c.device == "오즈모" and c.has_audio
+
+
+def test_filters():
+    assert "pad=1920:1080" in video_filter(_clip())
+    assert "boxblur" in video_filter(_clip(width=1728, height=3072))
+    assert "tonemap" in video_filter(_clip(hdr=True))
+    assert "tonemap" not in video_filter(_clip())
+
+
+def test_command_adds_silence_when_no_audio():
+    cmd = ffmpeg_command(_clip(has_audio=False), Path("o.mp4"))
+    assert "anullsrc=r=48000:cl=stereo" in cmd and "-shortest" in cmd
+
+
+def test_order_by_creation_time():
+    a = _clip(path=Path("b.mp4"), created="2026-07-05T03:00:00Z")
+    b = _clip(path=Path("a.mp4"), created="2026-07-05T02:00:00Z")
+    assert [c.path.name for c in order_clips([a, b])] == ["a.mp4", "b.mp4"]
+
+
+def test_sample_times():
+    assert sample_times(5.4) == [0.9, 2.7, 4.5]
+    assert len(sample_times(28.7)) == 8
+    assert all(0 < t < 28.7 for t in sample_times(28.7))
+
+
+def test_clean_clamps_and_sorts():
+    result = {"summary": "", "food_items": [], "best_frame_time": 99,
+              "segments": [
+                  {"start": 5, "end": 50, "scene_type": "먹는 장면", "description": "", "quality": "좋음", "usable": True, "highlight": 9},
+                  {"start": 0, "end": 5, "scene_type": "음식 클로즈업", "description": "", "quality": "좋음", "usable": True, "highlight": 3},
+              ]}
+    out = clean(result, 10.0)
+    assert [s["start"] for s in out["segments"]] == [0, 5]
+    assert out["segments"][1]["end"] == 10.0 and out["segments"][1]["highlight"] == 5
+    assert out["best_frame_time"] == 10.0
+    md = to_markdown("t", [{"id": "01", "duration": 10.0, **out}])
+    assert "| 01 | 0.0~5.0 | 음식 클로즈업" in md
