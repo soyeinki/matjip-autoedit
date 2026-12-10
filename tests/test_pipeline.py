@@ -68,3 +68,27 @@ def test_clean_clamps_and_sorts():
     assert out["best_frame_time"] == 10.0
     md = to_markdown("t", [{"id": "01", "duration": 10.0, **out}])
     assert "| 01 | 0.0~5.0 | 음식 클로즈업" in md
+
+
+def test_hwaccel_flag_and_candidates(monkeypatch):
+    from matjip.ingest import hwaccel_candidates
+    cmd = ffmpeg_command(_clip(), Path("o.mp4"), "qsv")
+    assert cmd[cmd.index("-hwaccel") + 1] == "qsv" and cmd.index("-hwaccel") < cmd.index("-i")
+    assert "-hwaccel" not in ffmpeg_command(_clip(), Path("o.mp4"))
+    monkeypatch.setenv("MATJIP_HWACCEL", "auto")
+    assert hwaccel_candidates() == ["qsv", None]
+    monkeypatch.setenv("MATJIP_HWACCEL", "none")
+    assert hwaccel_candidates() == [None]
+
+
+def test_markdown_with_overview():
+    clip = {"id": "05", "duration": 10.0, "summary": "", "food_items": [], "best_frame_time": 1.0,
+            "segments": [{"start": 0, "end": 10, "scene_type": "먹는 장면", "description": "면 들기",
+                          "quality": "좋음", "usable": True, "highlight": 5, "faces": True}]}
+    summary = {"restaurant": "유가장", "flow": "흐름", "foods": [{"name": "짬뽕", "clips": ["05"]}],
+               "top_moments": [{"clip": "05", "start": 0, "end": 3, "reason": "면 들기"}],
+               "duplicates": [{"clips": ["03", "04"], "keep": "04", "note": "같은 상차림"}]}
+    md = to_markdown("t", [clip], summary)
+    assert "가게: 유가장" in md and "- 짬뽕 (클립 05)" in md
+    assert "1. 클립 05 0.0~3.0초" in md and "03, 04 → 04" in md
+    assert "얼굴이 보이는 클립: 05" in md

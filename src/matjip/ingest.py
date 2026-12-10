@@ -8,8 +8,10 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 from .media import ClipInfo, find_clips, probe
@@ -45,8 +47,12 @@ def video_filter(clip: ClipInfo) -> str:
     )
 
 
-def ffmpeg_command(clip: ClipInfo, out: Path) -> list[str]:
-    cmd = ["ffmpeg", "-y", "-v", "error", "-i", str(clip.path)]
+def ffmpeg_command(clip: ClipInfo, out: Path, hwaccel: str | None = None) -> list[str]:
+    cmd = ["ffmpeg", "-y", "-v", "error"]
+    if hwaccel:
+        # 하드웨어로 디코딩하고 프레임은 일반 메모리로 받아 필터(회전·톤매핑)는 그대로 쓴다
+        cmd += ["-hwaccel", hwaccel]
+    cmd += ["-i", str(clip.path)]
     if not clip.has_audio:
         cmd += ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"]
     cmd += ["-filter_complex", video_filter(clip), "-map", "[v]"]
@@ -58,6 +64,29 @@ def ffmpeg_command(clip: ClipInfo, out: Path) -> list[str]:
         str(out),
     ]
     return cmd
+
+
+def hwaccel_candidates() -> list[str | None]:
+    """MATJIP_HWACCEL=auto(기본)면 인텔 QSV를 먼저 시도하고 실패하면 CPU로."""
+    mode = os.getenv("MATJIP_HWACCEL", "auto").lower()
+    if mode in {"none", "cpu", "off"}:
+        return [None]
+    if mode == "auto":
+        return ["qsv", None]
+    return [mode, None]
+
+
+def convert(clip: ClipInfo, out: Path) -> str:
+    """변환에 성공한 방식을 돌려준다."""
+    last_error = ""
+    for accel in hwaccel_candidates():
+        result = subprocess.run(ffmpeg_command(clip, out, accel), capture_output=True, text=True,
+                                encoding="utf-8", errors="replace")
+        if result.returncode == 0:
+            return accel or "cpu"
+        last_error = result.stderr.strip()[-500:]
+        out.unlink(missing_ok=True)
+    raise RuntimeError(f"{clip.path.name} 변환 실패: {last_error}")
 
 
 def order_clips(clips: list[ClipInfo]) -> list[ClipInfo]:
@@ -81,8 +110,9 @@ def run(source: Path, name: str | None = None, force: bool = False) -> Shoot:
         if out.exists() and not force:
             print(f"{label} - 이미 변환됨, 건너뜀")
         else:
-            print(f"{label} - 변환 중")
-            subprocess.run(ffmpeg_command(clip, out), check=True)
+            start = time.time()
+            used = convert(clip, out)
+            print(f"{label} - 변환 완료 ({used}, {time.time() - start:.0f}초)")
         entries.append({
             "id": f"{i:02d}",
             "file": out.name,
