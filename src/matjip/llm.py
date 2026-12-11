@@ -8,7 +8,8 @@ from .config import load_settings
 
 
 def client() -> anthropic.Anthropic:
-    # ANTHROPIC_API_KEY 또는 `ant auth login` 프로필을 자동으로 사용
+    # .env 를 먼저 읽어야 ANTHROPIC_API_KEY 가 보인다 (`ant auth login` 프로필도 자동 사용)
+    load_settings()
     return anthropic.Anthropic()
 
 
