@@ -6,6 +6,7 @@ requires-python = ">=3.11"
 dependencies = [
     "anthropic>=1.0",
     "faster-whisper>=1.1",
+    "av<17",  # PyAV 17+ breaks faster-whisper 1.2.1 (metadata_errors)
     "pillow>=10.0",
     "python-dotenv>=1.0",
 ]
