@@ -54,6 +54,7 @@ def main(argv: list[str] | None = None) -> int:
     th = sub.add_parser("thumbnail", help="썸네일 후보 만들기")
     th.add_argument("name", help="작업 이름")
     th.add_argument("--rerender", action="store_true", help="thumbs.json 을 고친 뒤 그림만 다시 만들기")
+    th.add_argument("--styles", type=int, metavar="N", help="N번 후보를 가게 이름 디자인별로 그려 비교")
     args = parser.parse_args(argv)
 
     if args.command == "doctor":
@@ -76,7 +77,10 @@ def main(argv: list[str] | None = None) -> int:
         render.run(args.name, args.part)
         return 0
     if args.command == "thumbnail":
-        thumbnail.run(args.name, args.rerender)
+        if args.styles:
+            thumbnail.styles(args.name, args.styles)
+        else:
+            thumbnail.run(args.name, args.rerender)
         return 0
     return 1
 

@@ -24,7 +24,10 @@ from .workspace import Shoot, write_json
 
 W, H = 1280, 720
 RED, YELLOW, WHITE, BLACK = (255, 31, 75), (255, 205, 0), (255, 255, 255), (0, 0, 0)
-POSITIONS = ["left", "right", "bottom"]
+# 짬뽕 톤: 고추기름 빨강, 주황, 크림, 짙은 갈색 테두리
+CHILI, CHILI_DARK, ORANGE, CREAM, INK = (204, 38, 22), (120, 16, 8), (255, 176, 40), (255, 244, 220), (34, 10, 5)
+POSITIONS = ["left", "right", "bottom", "center"]
+BADGE_STYLES = ["stack", "ribbon", "seal"]
 
 SCHEMA = {
     "type": "object",
@@ -101,12 +104,69 @@ def _fit(draw: ImageDraw.ImageDraw, lines: list[str], max_w: int, start: int) ->
     return font(size), size
 
 
-def _text3d(draw: ImageDraw.ImageDraw, xy: tuple[int, int], text: str, f, fill, depth: int) -> None:
+def _outlined(draw: ImageDraw.ImageDraw, xy, text: str, f, fill, stroke: int, stroke_fill) -> None:
+    # 테두리와 글자를 따로 그린다 (한 번에 그리면 '하'처럼 겹친 획의 속이 비어 아래 색이 비친다)
+    draw.text(xy, text, font=f, fill=stroke_fill, stroke_width=stroke, stroke_fill=stroke_fill)
+    draw.text(xy, text, font=f, fill=fill)
+
+
+def _text3d(draw: ImageDraw.ImageDraw, xy: tuple[int, int], text: str, f, fill, depth: int,
+            shadow=CHILI, ink=INK) -> None:
     x, y = xy
     stroke = max(4, depth // 2)
-    for d in range(depth, 0, -1):  # 채널 프로필처럼 빨간 입체 그림자
-        draw.text((x + d, y + d), text, font=f, fill=RED, stroke_width=stroke, stroke_fill=BLACK)
-    draw.text((x, y), text, font=f, fill=fill, stroke_width=stroke, stroke_fill=BLACK)
+    for d in range(depth, 0, -1):  # 입체 그림자
+        _outlined(draw, (x + d, y + d), text, f, shadow, stroke, ink)
+    _outlined(draw, (x, y), text, f, fill, stroke, ink)
+
+
+def _split_place(badge: str) -> tuple[str, str]:
+    """'여주 유가장' → ('여주', '유가장'). 한 단어면 ('', 이름)."""
+    parts = badge.split()
+    return (" ".join(parts[:-1]), parts[-1]) if len(parts) > 1 else ("", badge)
+
+
+def draw_badge(img: Image.Image, badge: str, style: str) -> None:
+    draw = ImageDraw.Draw(img)
+    area, name = _split_place(badge)
+    if style == "stack":
+        # 작은 지역명 위에 큰 가게 이름, 크림 글자 + 고추기름 입체
+        x, y = 44, 30
+        if area:
+            af = font(58)
+            _outlined(draw, (x + 6, y), area, af, ORANGE, 6, INK)
+            y += 66
+        _text3d(draw, (x, y), name, font(150), CREAM, 12)
+    elif style == "ribbon":
+        # 왼쪽 위에서 시작하는 짙은 빨강 띠, 큰 크림 글자
+        f = font(104)
+        tw = int(draw.textlength(badge, font=f))
+        band = Image.new("RGB", (tw + 150, 150))
+        bd = ImageDraw.Draw(band)
+        for i in range(band.width):
+            t = i / band.width
+            c = tuple(int(CHILI_DARK[k] + (CHILI[k] - CHILI_DARK[k]) * t) for k in range(3))
+            bd.line([(i, 0), (i, band.height)], fill=c)
+        mask = Image.new("L", band.size, 0)
+        ImageDraw.Draw(mask).polygon([(0, 0), (band.width, 0), (band.width - 50, band.height), (0, band.height)],
+                                     fill=255)
+        img.paste(band, (0, 34), mask)
+        draw.line([(0, 34 + band.height + 4), (band.width - 52, 34 + band.height + 4)], fill=ORANGE, width=8)
+        _outlined(draw, (56, 34 + 14), badge, f, CREAM, 5, INK)
+    else:  # seal: 중식당 도장 느낌
+        f = font(132)
+        tw = int(draw.textlength(name, font=f))
+        x, y = 44, 36
+        w, h = tw + 70, 190 if area else 170
+        draw.rounded_rectangle((x + 8, y + 8, x + w + 8, y + h + 8), 22, fill=INK)
+        draw.rounded_rectangle((x, y, x + w, y + h), 22, fill=CHILI, outline=CREAM, width=7)
+        draw.rounded_rectangle((x + 14, y + 14, x + w - 14, y + h - 14), 14, outline=CREAM, width=3)
+        if area:
+            af = font(44)
+            aw = draw.textlength(area, font=af)
+            draw.text((x + (w - aw) / 2, y + 22), area, font=af, fill=ORANGE)
+            draw.text((x + 35, y + 52), name, font=f, fill=CREAM)
+        else:
+            draw.text((x + 35, y + 22), name, font=f, fill=CREAM)
 
 
 def compose(frame: Path, spec: dict, out: Path) -> Path:
@@ -121,40 +181,36 @@ def compose(frame: Path, spec: dict, out: Path) -> Path:
     pos = spec.get("position", "left")
     shade = Image.new("L", (W, H), 0)
     sd = ImageDraw.Draw(shade)
-    for i in range(W if pos != "bottom" else H):
+    for i in range(W if pos not in ("bottom", "center") else H):
         if pos == "left":
             a = max(0, 170 - int(i / (W * 0.55) * 170))
             sd.line([(i, 0), (i, H)], fill=a)
         elif pos == "right":
             a = max(0, 170 - int(i / (W * 0.55) * 170))
             sd.line([(W - 1 - i, 0), (W - 1 - i, H)], fill=a)
-        else:
-            a = max(0, 180 - int(i / (H * 0.5) * 180))
+        else:  # bottom, center: 아래쪽을 어둡게
+            a = max(0, 190 - int(i / (H * 0.55) * 190))
             sd.line([(0, H - 1 - i), (W, H - 1 - i)], fill=a)
     img = Image.composite(Image.new("RGB", (W, H), BLACK), img, shade)
 
     draw = ImageDraw.Draw(img)
     lines = [l for l in spec["lines"] if l.strip()][:2]
-    max_w = int(W * (0.9 if pos == "bottom" else 0.56))
+    wide = pos in ("bottom", "center")
+    max_w = int(W * (0.9 if wide else 0.56))
     f, size = _fit(draw, lines, max_w, 150)
     depth = max(6, size // 14)
     gap = int(size * 0.18)
     block_h = len(lines) * size + (len(lines) - 1) * gap
-    y = (H - block_h) // 2 + 30 if pos != "bottom" else H - block_h - 50
+    y = (H - block_h) // 2 + 30 if not wide else H - block_h - 50 - depth
     for i, line in enumerate(lines):
         tw = draw.textlength(line, font=f)
-        x = {"left": 50, "right": W - 50 - tw - depth, "bottom": (W - tw) / 2}[pos]
-        _text3d(draw, (int(x), y), line, f, YELLOW if i == spec.get("accent", 0) else WHITE, depth)
+        x = {"left": 50, "right": W - 50 - tw - depth}.get(pos, (W - tw - depth) / 2)
+        _text3d(draw, (int(x), y), line, f, ORANGE if i == spec.get("accent", 0) else CREAM, depth)
         y += size + gap
 
     badge = spec.get("badge", "").strip()
     if badge:
-        bf = font(52)
-        bw = int(draw.textlength(badge, font=bf))
-        bx, by = 40, 34
-        draw.rounded_rectangle((bx + 7, by + 7, bx + bw + 47, by + 85), 16, fill=BLACK)
-        draw.rounded_rectangle((bx, by, bx + bw + 40, by + 78), 16, fill=RED, outline=BLACK, width=5)
-        draw.text((bx + 20, by + 8), badge, font=bf, fill=WHITE)
+        draw_badge(img, badge, spec.get("badge_style", "stack"))
 
     out.parent.mkdir(parents=True, exist_ok=True)
     img.save(out, quality=92)
@@ -202,6 +258,20 @@ def choose(shoot: Shoot, scenes: dict, picks: list[tuple[str, float]], files: li
             clip, t = picks[c["frame"]]
             out.append({**{k: v for k, v in c.items() if k != "frame"}, "clip": clip, "time": t})
     return out
+
+
+def styles(name: str, pick: int) -> Path:
+    """고른 후보 하나를 가게 이름 디자인별로 그려 비교한다 (thumb_<N>_<스타일>.jpg)."""
+    shoot = Shoot(name)
+    thumbs = shoot.root / "out" / "thumbs"
+    specs = json.loads((thumbs / "thumbs.json").read_text(encoding="utf-8"))
+    spec = specs[pick - 1]
+    clips = {c["id"]: c for c in shoot.load_manifest()["clips"]}
+    frame = grab(shoot.clips_dir / clips[spec["clip"]]["file"], float(spec["time"]), thumbs / "frames" / f"full_{pick}.jpg")
+    made = [compose(frame, {**spec, "badge_style": st}, thumbs / f"thumb_{pick}_{st}.jpg") for st in BADGE_STYLES]
+    sheet = contact_sheet(made, thumbs / f"thumb_{pick}_styles.jpg")
+    print(f"완료: {sheet}  ({', '.join(BADGE_STYLES)})")
+    return sheet
 
 
 def run(name: str, rerender: bool = False) -> Path:
