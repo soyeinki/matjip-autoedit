@@ -1,0 +1,200 @@
+"""4단계: 대본·녹음·클립을 합쳐 자막이 들어간 영상을 만든다.
+
+matjip render <이름> --part longform  → work/<이름>/out/longform.mp4 (1920x1080)
+matjip render <이름> --part shorts    → work/<이름>/out/shorts.mp4   (1080x1920, 원본 4K에서 세로로 잘라냄)
+
+문장마다:
+- 화면: 대본이 정한 클립 구간에서 시작해 녹음 길이 + 여유만큼 사용
+  (구간이 모자라면 같은 클립 안에서 앞으로 당기고, 그래도 모자라면 마지막 화면을 멈춰서 채움)
+- 소리: 현장음은 작게 깔고, 그 위에 문장 녹음을 얹는다
+- 자막: 아래쪽에 내레이션, 위쪽에 강조 자막(caption)
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+
+from .workspace import Shoot, write_json
+
+FPS = "30000/1001"
+LEAD_IN = 0.15     # 화면이 바뀐 뒤 말이 시작되기까지(초)
+TAIL = 0.35        # 말이 끝난 뒤 다음 화면까지(초)
+AMBIENT = 0.28     # 내레이션 아래 현장음 크기
+SIZES = {"longform": (1920, 1080), "shorts": (1080, 1920)}
+
+
+@dataclass
+class Segment:
+    n: int
+    clip_id: str
+    start: float          # 클립 안 시작(초)
+    length: float         # 화면에 쓰는 길이(초)
+    freeze: float         # 클립이 모자라 마지막 화면을 멈추는 길이(초)
+    voice: Path | None
+    voice_len: float
+    text: str
+    caption: str
+
+
+def plan(lines: list[dict], voice: list[dict], clip_lengths: dict[str, float]) -> list[Segment]:
+    segs = []
+    for line, v in zip(lines, voice):
+        found = v.get("found", False)
+        vlen = float(v["duration"]) if found else 0.0
+        want = max(vlen + LEAD_IN + TAIL, float(line["end"]) - float(line["start"]) if not found else 0.0, 1.5)
+        total = clip_lengths[line["clip"]]
+        start = float(line["start"])
+        if start + want > total:
+            start = max(0.0, total - want)
+        length = min(want, total - start)
+        segs.append(Segment(
+            n=v["n"], clip_id=line["clip"], start=round(start, 3), length=round(length, 3),
+            freeze=round(max(0.0, want - length), 3), voice=Path(v["file"]) if found else None,
+            voice_len=vlen, text=line["text"], caption=line.get("caption", ""),
+        ))
+    return segs
+
+
+def _ts(t: float) -> str:
+    cs = int(round(t * 100))
+    h, cs = divmod(cs, 360000)
+    m, cs = divmod(cs, 6000)
+    s, cs = divmod(cs, 100)
+    return f"{h}:{m:02d}:{s:02d}.{cs:02d}"
+
+
+def ass_subtitles(segs: list[Segment], part: str, font: str) -> str:
+    w, h = SIZES[part]
+    big = 1.0 if part == "longform" else 1.35
+    narr_size, cap_size = int(54 * big), int(84 * big)
+    margin_v = 70 if part == "longform" else 380
+    cap_margin = 70 if part == "longform" else 300
+    head = f"""[Script Info]
+ScriptType: v4.00+
+PlayResX: {w}
+PlayResY: {h}
+WrapStyle: 0
+ScaledBorderAndShadow: yes
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Narr,{font},{narr_size},&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,1,0,0,0,100,100,0,0,1,4,1,2,80,80,{margin_v},1
+Style: Cap,{font},{cap_size},&H0000E5FF,&H0000E5FF,&H00000000,&H64000000,1,0,0,0,100,100,0,0,1,6,2,8,60,60,{cap_margin},1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+"""
+    events, t = [], 0.0
+    for s in segs:
+        dur = s.length + s.freeze
+        if s.voice:
+            events.append(f"Dialogue: 0,{_ts(t + LEAD_IN)},{_ts(t + LEAD_IN + s.voice_len)},Narr,,0,0,0,,{_escape(s.text)}")
+        if s.caption:
+            events.append(f"Dialogue: 1,{_ts(t)},{_ts(t + dur)},Cap,,0,0,0,,{_escape(s.caption)}")
+        t += dur
+    return head + "\n".join(events) + "\n"
+
+
+def _source_for(clip: dict, shoot: Shoot, part: str) -> tuple[Path, bool]:
+    """쇼츠는 화질을 위해 원본에서 자른다. 원본이 없거나 HDR이면 정리된 1080p 클립을 쓴다."""
+    normalized = shoot.clips_dir / clip["file"]
+    if part == "shorts":
+        src = Path(clip.get("source", ""))
+        if src.is_file() and not clip.get("hdr"):
+            return src, True
+    return normalized, False
+
+
+def _escape(text: str) -> str:
+    return text.replace("\\", "\\\\").replace("{", "(").replace("}", ")").replace("\n", "\\N")
+
+
+def _segment_cmd(seg: Segment, src: Path, out: Path, part: str, ignore_rotation: bool) -> list[str]:
+    w, h = SIZES[part]
+    cmd = ["ffmpeg", "-y", "-v", "error"]
+    if part == "shorts" and ignore_rotation:
+        cmd += ["-display_rotation", "0"]
+    cmd += ["-ss", f"{seg.start:.3f}", "-t", f"{seg.length:.3f}", "-i", str(src)]
+    if part == "shorts":
+        # 원본(4K 가로)에서 가운데를 세로 9:16으로 잘라 1080x1920
+        vf = f"crop=ih*9/16:ih,scale={w}:{h}:flags=lanczos"
+    else:
+        vf = "null"
+    vf += f",fps={FPS},format=yuv420p"
+    af = "aresample=48000,aformat=channel_layouts=stereo"
+    if seg.freeze > 0:
+        vf += f",tpad=stop_mode=clone:stop_duration={seg.freeze:.3f}"
+        af += f",apad=pad_dur={seg.freeze:.3f}"
+    total = seg.length + seg.freeze
+    cmd += ["-vf", vf, "-af", af, "-t", f"{total:.3f}",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "14", "-c:a", "pcm_s16le", str(out)]
+    return cmd
+
+
+def run(name: str, part: str = "longform") -> Path:
+    shoot = Shoot(name)
+    manifest = shoot.load_manifest()
+    script = json.loads((shoot.root / "script.json").read_text(encoding="utf-8"))
+    vpath = shoot.root / f"voice_{part}.json"
+    if not vpath.exists():
+        raise FileNotFoundError(f"{vpath.name} 이 없습니다. 먼저 `matjip voice` 를 실행하세요.")
+    voice = json.loads(vpath.read_text(encoding="utf-8"))["lines"]
+    clips = {c["id"]: c for c in manifest["clips"]}
+    segs = plan(script[part], voice, {k: float(c["duration"]) for k, c in clips.items()})
+
+    tmp = shoot.root / "tmp" / part
+    tmp.mkdir(parents=True, exist_ok=True)
+    out_dir = shoot.root / "out"
+    out_dir.mkdir(exist_ok=True)
+
+    # 1) 문장별 화면 조각
+    parts = []
+    for s in segs:
+        c = clips[s.clip_id]
+        src, crop_src = _source_for(c, shoot, part)
+        piece = tmp / f"{s.n:02d}.mkv"
+        print(f"[{s.n}/{len(segs)}] 클립 {s.clip_id} {s.start:.1f}초부터 {s.length + s.freeze:.1f}초")
+        subprocess.run(_segment_cmd(s, src, piece, part, crop_src and c.get("ignore_rotation", False)),
+                       check=True)
+        parts.append(piece)
+    listing = tmp / "list.txt"
+    listing.write_text("".join(f"file '{p.name}'\n" for p in parts), encoding="utf-8")
+
+    # 2) 내레이션 배치: 문장마다 시작 시각만큼 늦춰서 섞는다
+    inputs, delays, t = [], [], 0.0
+    for s in segs:
+        if s.voice:
+            inputs += ["-i", str((shoot.root / s.voice).resolve())]
+            ms = int(round((t + LEAD_IN) * 1000))
+            delays.append(f"[{len(delays) + 1}:a]adelay={ms}|{ms}[n{len(delays)}]")
+        t += s.length + s.freeze
+    total = t
+
+    # 3) 자막 파일
+    font = os.getenv("MATJIP_FONT", "Malgun Gothic")
+    ass = tmp / "subs.ass"
+    ass.write_text(ass_subtitles(segs, part, font), encoding="utf-8")
+
+    n = len(delays)
+    narr_mix = "".join(f"[n{i}]" for i in range(n))
+    graph = ";".join(delays + [
+        f"{narr_mix}amix=inputs={n}:normalize=0,aformat=channel_layouts=stereo,apad[narr]" if n else "anullsrc[narr]",
+        f"[0:a]volume={AMBIENT}[amb]",
+        "[amb][narr]amix=inputs=2:normalize=0:duration=first,alimiter=limit=0.95[a]",
+        "[0:v]subtitles=subs.ass[v]",
+    ])
+    final = out_dir / f"{part}.mp4"
+    cmd = ["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", "list.txt", *inputs,
+           "-filter_complex", graph, "-map", "[v]", "-map", "[a]", "-t", f"{total:.3f}",
+           "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p",
+           "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(final.resolve())]
+    # 자막 파일 경로를 상대 경로로 쓰기 위해 tmp 폴더에서 실행 (윈도우 경로 이스케이프 회피)
+    subprocess.run(cmd, check=True, cwd=tmp)
+    write_json(out_dir / f"{part}_timeline.json", [s.__dict__ | {"voice": str(s.voice) if s.voice else None}
+                                                    for s in segs])
+    print(f"\n완료: {final} ({total:.1f}초)")
+    return final
