@@ -6,7 +6,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import analyze, doctor, ingest, render, script, voice
+from . import analyze, doctor, ingest, render, script, thumbnail, voice
 from .media import find_clips, probe
 
 
@@ -51,6 +51,9 @@ def main(argv: list[str] | None = None) -> int:
     re_ = sub.add_parser("render", help="대본·녹음·클립을 합쳐 자막 넣은 영상 만들기")
     re_.add_argument("name", help="작업 이름")
     re_.add_argument("--part", choices=["longform", "shorts"], default="longform", help="본편 또는 쇼츠")
+    th = sub.add_parser("thumbnail", help="썸네일 후보 만들기")
+    th.add_argument("name", help="작업 이름")
+    th.add_argument("--rerender", action="store_true", help="thumbs.json 을 고친 뒤 그림만 다시 만들기")
     args = parser.parse_args(argv)
 
     if args.command == "doctor":
@@ -71,6 +74,9 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "render":
         render.run(args.name, args.part)
+        return 0
+    if args.command == "thumbnail":
+        thumbnail.run(args.name, args.rerender)
         return 0
     return 1
 
