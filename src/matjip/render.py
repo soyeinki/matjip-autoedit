@@ -103,24 +103,35 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     return head + "\n".join(events) + "\n"
 
 
-def _source_ok(clip: dict) -> bool:
-    return Path(clip.get("source", "")).is_file() and not clip.get("hdr")
+def _source_path(clip: dict, shoot: Shoot | None = None) -> Path:
+    """원본 경로. 원본을 번호 폴더로 옮겼으면 그 폴더에서 같은 이름을 찾는다."""
+    p = Path(clip.get("source", ""))
+    if not p.is_file() and shoot and shoot.source_dir:
+        alt = shoot.source_dir / p.name
+        if alt.is_file():
+            return alt
+    return p
+
+
+def _source_ok(clip: dict, shoot: Shoot | None = None) -> bool:
+    return _source_path(clip, shoot).is_file() and not clip.get("hdr")
 
 
 def _source_for(clip: dict, shoot: Shoot, from_source: bool) -> tuple[Path, bool]:
     """화질을 위해 원본에서 바로 만든다. 원본이 없거나 HDR이면 정리된 1080p 클립을 쓴다."""
-    if from_source and _source_ok(clip):
-        return Path(clip["source"]), True
+    if from_source and _source_ok(clip, shoot):
+        return _source_path(clip, shoot), True
     return shoot.clips_dir / clip["file"], False
 
 
-def output_format(part: str, used: list[dict], res: str = "auto") -> tuple[tuple[int, int], str, bool]:
+def output_format(part: str, used: list[dict], res: str = "auto",
+                  shoot: Shoot | None = None) -> tuple[tuple[int, int], str, bool]:
     """(가로, 세로), fps, 원본 사용 여부.
 
     본편: 원본이 모두 4K·SDR이면 4K, 원본이 모두 50fps 이상이면 59.94fps (유튜브는 4K 업로드를 훨씬 좋은 화질로 처리)
     쇼츠: 1080x1920, 원본에서 세로로 잘라냄
     """
-    all_src = bool(used) and all(_source_ok(c) for c in used)
+    all_src = bool(used) and all(_source_ok(c, shoot) for c in used)
     hi_fps = all_src and all(float(c.get("source_fps") or 0) >= 50 for c in used)
     fps = "60000/1001" if hi_fps else FPS
     if part == "shorts":
@@ -207,7 +218,7 @@ def run(name: str, part: str = "longform", res: str = "auto") -> Path:
     out_dir = shoot.root / "out"
     out_dir.mkdir(exist_ok=True)
 
-    size, fps, from_source = output_format(part, [clips[s.clip_id] for s in segs], res)
+    size, fps, from_source = output_format(part, [clips[s.clip_id] for s in segs], res, shoot)
     print(f"출력: {size[0]}x{size[1]}, {'59.94' if fps.startswith('60000') else '29.97'}fps, "
           f"{'원본에서 바로' if from_source else '정리된 1080p 클립에서'}")
 

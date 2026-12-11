@@ -6,8 +6,9 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import analyze, doctor, ingest, render, script, thumbnail, voice
+from . import analyze, doctor, episodes, ingest, render, script, thumbnail, voice
 from .media import find_clips, probe
+from .workspace import Shoot
 
 
 def _probe(folder: Path) -> int:
@@ -33,8 +34,14 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("doctor", help="설치 환경 점검")
     p = sub.add_parser("probe", help="촬영 폴더의 클립 정보 보기")
     p.add_argument("folder", type=Path)
-    i = sub.add_parser("ingest", help="원본 클립을 촬영 순서로 정렬하고 1080p 형식으로 통일")
-    i.add_argument("folder", type=Path, help="촬영 원본 폴더")
+    n = sub.add_parser("new", help="새로 받은 영상을 번호 폴더로 정리 (YYYYMMDD_0001_상호)")
+    n.add_argument("--store", required=True, help="상호 (예: 유가장)")
+    n.add_argument("--area", default="", help="지역 (예: 여주, 폴더 이름엔 안 들어감)")
+    n.add_argument("--inbox", type=Path, help="받은 영상 폴더 (기본: .env 의 MATJIP_INBOX)")
+    n.add_argument("--date", help="촬영 날짜 YYYY-MM-DD (기본: 영상 정보에서)")
+    sub.add_parser("list", help="지금까지 영상 목록과 진행 단계")
+    i = sub.add_parser("ingest", help="원본 클립을 촬영 순서로 정렬하고 분석용 1080p 사본을 만듦")
+    i.add_argument("folder", help="영상 번호(예: 2) 또는 촬영 원본 폴더")
     i.add_argument("--name", help="작업 이름 (기본: 폴더 이름)")
     i.add_argument("--force", action="store_true", help="이미 변환한 클립도 다시 변환")
     i.add_argument("--include-vertical", action="store_true", help="세로 영상도 포함 (기본은 제외)")
@@ -46,7 +53,7 @@ def main(argv: list[str] | None = None) -> int:
     sc.add_argument("--memo", type=Path, help="맛 메모 파일 (기본: work/<이름>/memo.md)")
     vo = sub.add_parser("voice", help="녹음한 내레이션을 대본 문장별로 잘라 정리")
     vo.add_argument("name", help="작업 이름")
-    vo.add_argument("audio", type=Path, help="녹음 파일 (m4a, wav 등)")
+    vo.add_argument("audio", type=Path, nargs="?", help="녹음 파일 (생략하면 원본 폴더에서 찾음)")
     vo.add_argument("--part", choices=["longform", "shorts"], default="longform", help="본편 또는 쇼츠")
     re_ = sub.add_parser("render", help="대본·녹음·클립을 합쳐 자막 넣은 영상 만들기")
     re_.add_argument("name", help="작업 이름")
@@ -63,8 +70,20 @@ def main(argv: list[str] | None = None) -> int:
         return doctor.run()
     if args.command == "probe":
         return _probe(args.folder)
+    if args.command == "new":
+        episodes.new(args.store, args.area, args.inbox, args.date)
+        return 0
+    if args.command == "list":
+        episodes.list_()
+        return 0
     if args.command == "ingest":
-        ingest.run(args.folder, args.name, args.force, args.include_vertical)
+        folder, name = Path(args.folder), args.name
+        if not folder.is_dir():
+            shoot = Shoot(args.folder)
+            if not shoot.source_dir:
+                raise SystemExit(f"{args.folder}: 폴더도, 번호 붙은 영상도 아닙니다.")
+            folder, name = shoot.source_dir, shoot.name
+        ingest.run(folder, name, args.force, args.include_vertical)
         return 0
     if args.command == "analyze":
         analyze.run(args.name, args.force)
@@ -73,7 +92,8 @@ def main(argv: list[str] | None = None) -> int:
         script.run(args.name, args.memo)
         return 0
     if args.command == "voice":
-        voice.run(args.name, args.audio, args.part)
+        audio = args.audio or episodes.find_audio(Shoot(args.name), args.part)
+        voice.run(args.name, audio, args.part)
         return 0
     if args.command == "render":
         render.run(args.name, args.part, args.res)

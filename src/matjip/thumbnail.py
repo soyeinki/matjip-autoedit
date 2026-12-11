@@ -88,11 +88,20 @@ def candidate_times(scenes: dict, limit: int = 8) -> list[tuple[str, float]]:
     return uniq
 
 
-def grab(clip: Path, t: float, out: Path) -> Path:
+def grab(clip: Path, t: float, out: Path, ignore_rotation: bool = False) -> Path:
     out.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run(["ffmpeg", "-y", "-v", "error", "-ss", f"{t:.2f}", "-i", str(clip), "-frames:v", "1",
-                    "-q:v", "2", str(out)], check=True)
+    rot = ["-display_rotation", "0"] if ignore_rotation else []
+    subprocess.run(["ffmpeg", "-y", "-v", "error", *rot, "-ss", f"{t:.2f}", "-i", str(clip), "-frames:v", "1",
+                    "-vf", "format=yuvj420p", "-q:v", "2", str(out)], check=True)
     return out
+
+
+def grab_best(shoot: Shoot, clip: dict, t: float, out: Path) -> Path:
+    """썸네일용 프레임은 화질을 위해 원본(4K)에서 뽑는다. 원본이 없거나 HDR이면 정리된 클립에서."""
+    from .render import _source_ok, _source_path
+    if _source_ok(clip, shoot):
+        return grab(_source_path(clip, shoot), t, out, clip.get("ignore_rotation", False))
+    return grab(shoot.clips_dir / clip["file"], t, out)
 
 
 def _fit(draw: ImageDraw.ImageDraw, lines: list[str], max_w: int, start: int) -> tuple[ImageFont.FreeTypeFont, int]:
@@ -322,7 +331,7 @@ def styles(name: str, pick: int) -> Path:
     specs = json.loads((thumbs / "thumbs.json").read_text(encoding="utf-8"))
     spec = specs[pick - 1]
     clips = {c["id"]: c for c in shoot.load_manifest()["clips"]}
-    frame = grab(shoot.clips_dir / clips[spec["clip"]]["file"], float(spec["time"]), thumbs / "frames" / f"full_{pick}.jpg")
+    frame = grab_best(shoot, clips[spec["clip"]], float(spec["time"]), thumbs / "frames" / f"full_{pick}.jpg")
     made = [compose(frame, {**spec, "badge_style": st}, thumbs / f"thumb_{pick}_{st}.jpg") for st in BADGE_STYLES]
     sheet = contact_sheet(made, thumbs / f"thumb_{pick}_styles.jpg")
     print(f"완료: {sheet}  ({', '.join(BADGE_STYLES)})")
@@ -350,8 +359,7 @@ def run(name: str, rerender: bool = False) -> Path:
 
     made = []
     for i, spec in enumerate(specs, start=1):
-        frame = grab(shoot.clips_dir / clips[spec["clip"]]["file"], float(spec["time"]),
-                     thumbs / "frames" / f"full_{i}.jpg")
+        frame = grab_best(shoot, clips[spec["clip"]], float(spec["time"]), thumbs / "frames" / f"full_{i}.jpg")
         made.append(compose(frame, spec, thumbs / f"thumb_{i}.jpg"))
         print(f"후보 {i}: {' / '.join(spec['lines'])}  (클립 {spec['clip']} {spec['time']}초)  제목 예: {spec.get('title_idea', '')}")
     sheet = contact_sheet(made, thumbs / "thumbs_all.jpg")

@@ -85,6 +85,8 @@ matjip probe "D:\맛집\2026-12-10_가게이름"
 | 명령 | 하는 일 |
 | --- | --- |
 | `matjip doctor` | 파이썬, ffmpeg, Whisper, Claude API 연결 점검 |
+| `matjip new --store <상호> [--area <지역>]` | `촬영원본` 바로 아래 새 영상·녹음을 `촬영원본\YYYYMMDD_0001_상호\` 로 옮기고 같은 이름의 작업 폴더를 만듦. 이후 명령은 번호만 써도 됨 (`matjip ingest 2`) |
+| `matjip list` | 지금까지 영상 목록과 진행 단계 |
 | `matjip probe <폴더>` | 폴더 안 클립의 기기·해상도·fps·길이·회전·비트·HDR 표시 |
 | `matjip ingest <폴더> --name <작업이름>` | 클립을 촬영 순서로 정렬하고 1920x1080·29.97fps·H.264로 통일. 세로 영상은 기본으로 제외(`--include-vertical` 로 포함하면 흐린 배경을 깐 가로 화면으로 변환), HDR은 SDR로 변환 |
 | `matjip script <작업이름>` | `work/<작업이름>/memo.md` 의 맛 메모와 장면 목록으로 녹음용 대본(`script.md`) 생성 |

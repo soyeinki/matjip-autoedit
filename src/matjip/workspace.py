@@ -12,9 +12,33 @@ def work_root() -> Path:
     return Path(os.getenv("MATJIP_WORK_DIR", "work"))
 
 
+def resolve_name(name: str) -> str:
+    """'1', '0001' 처럼 번호만 줘도 work 안의 'YYYYMMDD_0001_상호' 폴더를 찾는다."""
+    if (work_root() / name).exists() or not name.isdigit() or len(name) > 4:
+        return name
+    pattern = f"[0-9]*_{int(name):04d}_*"
+    found = sorted(p.name for p in work_root().glob(pattern) if p.is_dir()) if work_root().exists() else []
+    return found[0] if found else name
+
+
 @dataclass
 class Shoot:
     name: str
+
+    def __post_init__(self):
+        self.name = resolve_name(self.name)
+
+    @property
+    def episode_path(self) -> Path:
+        return self.root / "episode.json"
+
+    def episode(self) -> dict:
+        return json.loads(self.episode_path.read_text(encoding="utf-8")) if self.episode_path.exists() else {}
+
+    @property
+    def source_dir(self) -> Path | None:
+        d = self.episode().get("source_dir")
+        return Path(d) if d else None
 
     @property
     def root(self) -> Path:
