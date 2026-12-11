@@ -27,6 +27,7 @@ class ClipInfo:
     bit_depth: int = 8
     video_index: int = 0
     has_audio: bool = True
+    ignore_rotation: bool = False  # 잘못 붙은 회전 표시를 무시하고 저장된 그대로 쓴다
 
     @property
     def orientation(self) -> str:

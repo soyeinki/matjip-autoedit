@@ -126,3 +126,20 @@ def test_ingest_skips_vertical_and_clears_stale(tmp_path, monkeypatch):
     assert sorted(f.name for f in shoot.clips_dir.iterdir()) == ["01_b.mp4"]
     assert not shoot.scenes_path.exists()
     assert [c["file"] for c in shoot.load_manifest()["clips"]] == ["01_b.mp4"]
+
+
+def test_noautorotate_when_flag_ignored():
+    cmd = ffmpeg_command(_clip(rotation=180, ignore_rotation=True), Path("o.mp4"))
+    assert cmd.index("-noautorotate") < cmd.index("-i")
+    assert "-noautorotate" not in ffmpeg_command(_clip(rotation=180), Path("o.mp4"))
+
+
+def test_rotation_override_file(tmp_path, monkeypatch):
+    from matjip.ingest import decide_rotation
+    c = _clip(rotation=180)
+    assert "무시" in decide_rotation(c, {"a": "ignore"}) and c.ignore_rotation
+    c2 = _clip(rotation=0)
+    assert decide_rotation(c2, {}) == "" and not c2.ignore_rotation
+    monkeypatch.setenv("MATJIP_ROTATION_CHECK", "off")
+    c3 = _clip(rotation=180)
+    assert "꺼짐" in decide_rotation(c3, {}) and not c3.ignore_rotation

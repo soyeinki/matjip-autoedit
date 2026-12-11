@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -66,6 +67,8 @@ def ffmpeg_command(clip: ClipInfo, out: Path, hwaccel: str | None = None,
     if hwaccel:
         # 그래픽 칩으로 디코딩 → 필터 앞에서 일반 메모리로 내려받음 (회전·톤매핑·축소는 그대로)
         cmd += ["-hwaccel", hwaccel, "-hwaccel_output_format", hwaccel]
+    if clip.ignore_rotation:
+        cmd += ["-noautorotate"]
     cmd += ["-i", str(clip.path)]
     if not clip.has_audio:
         cmd += ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"]
@@ -110,6 +113,28 @@ def convert(clip: ClipInfo, out: Path) -> str:
     raise RuntimeError(f"{clip.path.name} 변환 실패: {last_error}")
 
 
+def rotation_overrides(shoot: Shoot) -> dict[str, str]:
+    """work/<이름>/rotation.json: {"파일이름(확장자 없이)": "ignore" | "flag"} 로 직접 지정."""
+    path = shoot.root / "rotation.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+
+
+def decide_rotation(clip: ClipInfo, overrides: dict[str, str]) -> str:
+    """180도 표시가 붙은 클립의 처리 방식을 정하고 설명을 돌려준다."""
+    if clip.rotation != 180:
+        return ""
+    choice = overrides.get(clip.path.stem)
+    if choice in {"ignore", "flag"}:
+        clip.ignore_rotation = choice == "ignore"
+        return f"180도 표시 {'무시' if clip.ignore_rotation else '적용'} (rotation.json 지정)"
+    if os.getenv("MATJIP_ROTATION_CHECK", "on").lower() in {"off", "0", "no"}:
+        return "180도 표시 적용 (자동 확인 꺼짐)"
+    from .orientation import flag_is_wrong
+
+    clip.ignore_rotation, reason = flag_is_wrong(clip)
+    return f"180도 표시 {'무시' if clip.ignore_rotation else '적용'} (자동 확인: {reason})"
+
+
 def order_clips(clips: list[ClipInfo]) -> list[ClipInfo]:
     """촬영 시각 순서. 시각이 없으면 파일 이름 순서."""
     return sorted(clips, key=lambda c: (c.created or "~", c.path.name))
@@ -150,11 +175,25 @@ def run(source: Path, name: str | None = None, force: bool = False,
         raise RuntimeError(f"{source} 에 쓸 수 있는 영상 파일이 없습니다.")
     planned = {f"{i:02d}_{c.path.stem}.mp4" for i, c in enumerate(clips, start=1)}
     _clear_stale(shoot, planned)
+    overrides = rotation_overrides(shoot)
+    previous = {}
+    if shoot.manifest_path.exists():
+        previous = {e["file"]: e for e in shoot.load_manifest()["clips"]}
 
     entries = []
     for i, clip in enumerate(clips, start=1):
         out = shoot.clips_dir / f"{i:02d}_{clip.path.stem}.mp4"
         label = f"[{i}/{len(clips)}] {clip.path.name} ({clip.device}, {clip.orientation}, {clip.duration:.1f}초)"
+        prev = previous.get(out.name, {})
+        if out.exists() and not force and "ignore_rotation" in prev and clip.path.stem not in overrides:
+            clip.ignore_rotation = prev["ignore_rotation"]  # 이미 확인한 결과를 다시 쓴다
+            note = ""
+        else:
+            note = decide_rotation(clip, overrides)
+        if note:
+            print(f"{label} - {note}")
+            if out.exists() and prev.get("ignore_rotation") != clip.ignore_rotation:
+                out.unlink()  # 방향 판단이 바뀌었으면 다시 변환
         if out.exists() and not force:
             print(f"{label} - 이미 변환됨, 건너뜀")
         else:
@@ -171,6 +210,7 @@ def run(source: Path, name: str | None = None, force: bool = False,
             "source_fps": clip.fps,
             "hdr": clip.hdr,
             "rotation": clip.rotation,
+            "ignore_rotation": clip.ignore_rotation,
             "duration": clip.duration,
             "created": clip.created,
         })
