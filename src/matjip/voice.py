@@ -60,8 +60,11 @@ def _split(words: list[tuple[float, float, str]], first: str, second: str):
     for k in range(1, len(words)):
         a = similarity("".join(w[2] for w in words[:k]), first)
         b = similarity("".join(w[2] for w in words[k:]), second)
-        if best is None or min(a, b) > min(best[2], best[3]):
-            best = (words[k - 1][1], words[k][0], a, b)
+        # 두 문장 점수 합이 가장 큰 곳. 단어 사이에 숨 쉰 틈이 있으면 조금 더 쳐준다.
+        gap = max(0.0, words[k][0] - words[k - 1][1])
+        rank = a + b + 0.2 * min(gap, 0.5)
+        if best is None or rank > best[4]:
+            best = (words[k - 1][1], words[k][0], a, b, rank)
     return best
 
 
