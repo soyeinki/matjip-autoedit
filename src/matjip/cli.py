@@ -51,6 +51,8 @@ def main(argv: list[str] | None = None) -> int:
     re_ = sub.add_parser("render", help="대본·녹음·클립을 합쳐 자막 넣은 영상 만들기")
     re_.add_argument("name", help="작업 이름")
     re_.add_argument("--part", choices=["longform", "shorts"], default="longform", help="본편 또는 쇼츠")
+    re_.add_argument("--res", choices=["auto", "4k", "1080"], default="auto",
+                     help="본편 해상도 (auto: 원본이 4K면 4K)")
     th = sub.add_parser("thumbnail", help="썸네일 후보 만들기")
     th.add_argument("name", help="작업 이름")
     th.add_argument("--rerender", action="store_true", help="thumbs.json 을 고친 뒤 그림만 다시 만들기")
@@ -74,7 +76,7 @@ def main(argv: list[str] | None = None) -> int:
         voice.run(args.name, args.audio, args.part)
         return 0
     if args.command == "render":
-        render.run(args.name, args.part)
+        render.run(args.name, args.part, args.res)
         return 0
     if args.command == "thumbnail":
         if args.styles:

@@ -25,6 +25,8 @@ FPS = "30000/1001"
 LEAD_IN = 0.15     # 화면이 바뀐 뒤 말이 시작되기까지(초)
 TAIL = 0.35        # 말이 끝난 뒤 다음 화면까지(초)
 AMBIENT = 0.28     # 내레이션 아래 현장음 크기
+# 화면 위쪽 노란 강조 자막: 사용자가 촌스럽다고 해서 기본으로 끔(2026-12-11). 켜려면 MATJIP_TOP_CAPTION=1
+TOP_CAPTION = os.getenv("MATJIP_TOP_CAPTION", "0") == "1"
 SIZES = {"longform": (1920, 1080), "shorts": (1080, 1920)}
 
 
@@ -95,20 +97,43 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         dur = s.length + s.freeze
         if s.voice:
             events.append(f"Dialogue: 0,{_ts(t + LEAD_IN)},{_ts(t + LEAD_IN + s.voice_len)},Narr,,0,0,0,,{_escape(s.text)}")
-        if s.caption:
+        if s.caption and TOP_CAPTION:
             events.append(f"Dialogue: 1,{_ts(t)},{_ts(t + dur)},Cap,,0,0,0,,{_escape(s.caption)}")
         t += dur
     return head + "\n".join(events) + "\n"
 
 
-def _source_for(clip: dict, shoot: Shoot, part: str) -> tuple[Path, bool]:
-    """쇼츠는 화질을 위해 원본에서 자른다. 원본이 없거나 HDR이면 정리된 1080p 클립을 쓴다."""
-    normalized = shoot.clips_dir / clip["file"]
+def _source_ok(clip: dict) -> bool:
+    return Path(clip.get("source", "")).is_file() and not clip.get("hdr")
+
+
+def _source_for(clip: dict, shoot: Shoot, from_source: bool) -> tuple[Path, bool]:
+    """화질을 위해 원본에서 바로 만든다. 원본이 없거나 HDR이면 정리된 1080p 클립을 쓴다."""
+    if from_source and _source_ok(clip):
+        return Path(clip["source"]), True
+    return shoot.clips_dir / clip["file"], False
+
+
+def output_format(part: str, used: list[dict], res: str = "auto") -> tuple[tuple[int, int], str, bool]:
+    """(가로, 세로), fps, 원본 사용 여부.
+
+    본편: 원본이 모두 4K·SDR이면 4K, 원본이 모두 50fps 이상이면 59.94fps (유튜브는 4K 업로드를 훨씬 좋은 화질로 처리)
+    쇼츠: 1080x1920, 원본에서 세로로 잘라냄
+    """
+    all_src = bool(used) and all(_source_ok(c) for c in used)
+    hi_fps = all_src and all(float(c.get("source_fps") or 0) >= 50 for c in used)
+    fps = "60000/1001" if hi_fps else FPS
     if part == "shorts":
-        src = Path(clip.get("source", ""))
-        if src.is_file() and not clip.get("hdr"):
-            return src, True
-    return normalized, False
+        return SIZES["shorts"], fps, True
+    def height(c):
+        try:
+            return min(int(v) for v in str(c.get("source_size", "0x0")).split("x"))
+        except ValueError:
+            return 0
+    big = all_src and all(height(c) >= 2160 for c in used)
+    if res == "4k" or (res == "auto" and big):
+        return (3840, 2160), fps, True
+    return SIZES["longform"], fps if res != "1080" else FPS, all_src
 
 
 def _escape(text: str) -> str:
@@ -117,11 +142,11 @@ def _escape(text: str) -> str:
 
 SEG_ENCODERS = {
     "libx264": ["-c:v", "libx264", "-preset:v", "veryfast", "-crf:v", "14"],
-    "h264_qsv": ["-c:v", "h264_qsv", "-preset:v", "fast", "-global_quality:v", "16", "-look_ahead:v", "0"],
+    "h264_qsv": ["-c:v", "h264_qsv", "-preset:v", "medium", "-global_quality:v", "14", "-look_ahead:v", "0"],
 }
 FINAL_ENCODERS = {
     "libx264": ["-c:v", "libx264", "-preset:v", "medium", "-crf:v", "18"],
-    "h264_qsv": ["-c:v", "h264_qsv", "-preset:v", "slow", "-global_quality:v", "20", "-look_ahead:v", "0"],
+    "h264_qsv": ["-c:v", "h264_qsv", "-preset:v", "slow", "-global_quality:v", "18", "-look_ahead:v", "0"],
 }
 
 
@@ -138,22 +163,24 @@ def _run_with_fallback(build, label: str, start: int = 0) -> int:
 
 
 def _segment_cmd(seg: Segment, src: Path, out: Path, part: str, ignore_rotation: bool,
-                 hwaccel: str | None = None, encoder: str = "libx264") -> list[str]:
-    w, h = SIZES[part]
+                 hwaccel: str | None = None, encoder: str = "libx264",
+                 size: tuple[int, int] | None = None, fps: str = FPS) -> list[str]:
+    w, h = size or SIZES[part]
     cmd = ["ffmpeg", "-y", "-v", "error"]
     if hwaccel:
         cmd += ["-hwaccel", hwaccel, "-hwaccel_output_format", hwaccel]
-    if part == "shorts" and ignore_rotation:
+    if ignore_rotation:
         cmd += ["-display_rotation", "0"]
     cmd += ["-ss", f"{seg.start:.3f}", "-t", f"{seg.length:.3f}", "-i", str(src)]
     if part == "shorts":
         # 원본(4K 가로)에서 가운데를 세로 9:16으로 잘라 1080x1920
         vf = f"crop=ih*9/16:ih,scale={w}:{h}:flags=bicubic"
     else:
-        vf = "null"
+        vf = (f"scale={w}:{h}:force_original_aspect_ratio=decrease:flags=bicubic,"
+              f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1")
     if hwaccel:
         vf = "hwdownload,format=p010le|nv12," + vf
-    vf += f",fps={FPS},format={'nv12' if encoder.endswith('_qsv') else 'yuv420p'}"
+    vf += f",fps={fps},format={'nv12' if encoder.endswith('_qsv') else 'yuv420p'}"
     af = "aresample=48000,aformat=channel_layouts=stereo"
     if seg.freeze > 0:
         vf += f",tpad=stop_mode=clone:stop_duration={seg.freeze:.3f}"
@@ -164,7 +191,7 @@ def _segment_cmd(seg: Segment, src: Path, out: Path, part: str, ignore_rotation:
     return cmd
 
 
-def run(name: str, part: str = "longform") -> Path:
+def run(name: str, part: str = "longform", res: str = "auto") -> Path:
     shoot = Shoot(name)
     manifest = shoot.load_manifest()
     script = json.loads((shoot.root / "script.json").read_text(encoding="utf-8"))
@@ -180,15 +207,19 @@ def run(name: str, part: str = "longform") -> Path:
     out_dir = shoot.root / "out"
     out_dir.mkdir(exist_ok=True)
 
+    size, fps, from_source = output_format(part, [clips[s.clip_id] for s in segs], res)
+    print(f"출력: {size[0]}x{size[1]}, {'59.94' if fps.startswith('60000') else '29.97'}fps, "
+          f"{'원본에서 바로' if from_source else '정리된 1080p 클립에서'}")
+
     # 1) 문장별 화면 조각
     parts, way = [], 0
     for s in segs:
         c = clips[s.clip_id]
-        src, crop_src = _source_for(c, shoot, part)
+        src, crop_src = _source_for(c, shoot, from_source)
         piece = tmp / f"{s.n:02d}.mkv"
         print(f"[{s.n}/{len(segs)}] 클립 {s.clip_id} {s.start:.1f}초부터 {s.length + s.freeze:.1f}초")
         rot = crop_src and c.get("ignore_rotation", False)
-        way = _run_with_fallback(lambda a, e: _segment_cmd(s, src, piece, part, rot, a, e), f"{s.n}번 조각", way)
+        way = _run_with_fallback(lambda a, e: _segment_cmd(s, src, piece, part, rot, a, e, size, fps), f"{s.n}번 조각", way)
         parts.append(piece)
     listing = tmp / "list.txt"
     listing.write_text("".join(f"file '{p.name}'\n" for p in parts), encoding="utf-8")

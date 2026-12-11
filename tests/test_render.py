@@ -32,7 +32,7 @@ def test_subtitle_timing_and_escape():
             Segment(2, "01", 2, 3.0, 0.5, Path("b.wav"), 2.0, "둘째", "")]
     ass = ass_subtitles(segs, "longform", "Malgun Gothic")
     assert "0:00:00.15,0:00:01.65,Narr,,0,0,0,,안녕 (x)" in ass
-    assert "0:00:00.00,0:00:02.00,Cap,,0,0,0,,짬뽕!" in ass
+    assert "Cap,,0,0,0,,짬뽕!" not in ass  # 위쪽 강조 자막은 기본으로 끔
     assert "0:00:02.15,0:00:04.15,Narr" in ass
 
 
@@ -43,3 +43,22 @@ def test_shorts_crop_and_freeze():
     assert "crop=ih*9/16:ih" in vf and "tpad=stop_mode=clone:stop_duration=0.500" in vf
     assert cmd.index("-display_rotation") < cmd.index("-i")
     assert cmd[cmd.index("-t", cmd.index("-vf")) + 1] == "2.500"
+
+
+def test_output_format_prefers_4k60_from_source(tmp_path):
+    from matjip.render import output_format
+    src = tmp_path / "a.mp4"
+    src.write_bytes(b"x")
+    c4k = {"source": str(src), "hdr": False, "source_size": "3840x2160", "source_fps": 59.94}
+    assert output_format("longform", [c4k]) == ((3840, 2160), "60000/1001", True)
+    c1080 = {**c4k, "source_size": "1920x1080", "source_fps": 29.97}
+    assert output_format("longform", [c4k, c1080]) == ((1920, 1080), "30000/1001", True)
+    missing = {**c4k, "source": str(tmp_path / "none.mp4")}
+    assert output_format("longform", [missing])[2] is False
+
+
+def test_longform_segment_scales_from_source():
+    seg = Segment(1, "01", 1.0, 2.0, 0, None, 0, "t", "")
+    cmd = _segment_cmd(seg, Path("src.mov"), Path("o.mkv"), "longform", False, size=(3840, 2160), fps="60000/1001")
+    vf = cmd[cmd.index("-vf") + 1]
+    assert "scale=3840:2160" in vf and "fps=60000/1001" in vf
