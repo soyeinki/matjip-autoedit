@@ -62,6 +62,22 @@ def plan(lines: list[dict], voice: list[dict], clip_lengths: dict[str, float]) -
     return segs
 
 
+def _fps_value(fps: str) -> float:
+    num, _, den = fps.partition("/")
+    return float(num) / float(den or 1)
+
+
+def snap(segs: list[Segment], fps: str) -> None:
+    """조각 길이를 프레임 단위로 맞춘다. 안 맞추면 조각마다 반 프레임씩 밀려 끝에서 자막·목소리가 화면보다 늦어진다."""
+    f = _fps_value(fps)
+    for s in segs:
+        total = max(1, round((s.length + s.freeze) * f)) / f
+        if total >= s.length:
+            s.freeze = total - s.length
+        else:
+            s.length, s.freeze = total, 0.0
+
+
 def _ts(t: float) -> str:
     cs = int(round(t * 100))
     h, cs = divmod(cs, 360000)
@@ -193,11 +209,13 @@ def _segment_cmd(seg: Segment, src: Path, out: Path, part: str, ignore_rotation:
         vf = "hwdownload,format=p010le|nv12," + vf
     vf += f",fps={fps},format={'nv12' if encoder.endswith('_qsv') else 'yuv420p'}"
     af = "aresample=48000,aformat=channel_layouts=stereo"
+    # 끝 프레임을 조금 더 늘려 두고 프레임 수로 정확히 자른다
+    vf += f",tpad=stop_mode=clone:stop_duration={seg.freeze + 0.1:.3f}"
     if seg.freeze > 0:
-        vf += f",tpad=stop_mode=clone:stop_duration={seg.freeze:.3f}"
         af += f",apad=pad_dur={seg.freeze:.3f}"
     total = seg.length + seg.freeze
-    cmd += ["-vf", vf, "-af", af, "-t", f"{total:.3f}",
+    frames = max(1, round(total * _fps_value(fps)))
+    cmd += ["-vf", vf, "-af", af, "-frames:v", str(frames), "-t", f"{total:.4f}",
             *SEG_ENCODERS[encoder], "-c:a", "pcm_s16le", str(out)]
     return cmd
 
@@ -219,6 +237,7 @@ def run(name: str, part: str = "longform", res: str = "auto") -> Path:
     out_dir.mkdir(exist_ok=True)
 
     size, fps, from_source = output_format(part, [clips[s.clip_id] for s in segs], res, shoot)
+    snap(segs, fps)
     print(f"출력: {size[0]}x{size[1]}, {'59.94' if fps.startswith('60000') else '29.97'}fps, "
           f"{'원본에서 바로' if from_source else '정리된 1080p 클립에서'}")
 

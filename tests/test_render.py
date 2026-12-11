@@ -40,9 +40,9 @@ def test_shorts_crop_and_freeze():
     seg = Segment(1, "01", 1.0, 2.0, 0.5, None, 0, "t", "")
     cmd = _segment_cmd(seg, Path("src.mov"), Path("o.mkv"), "shorts", True)
     vf = cmd[cmd.index("-vf") + 1]
-    assert "crop=ih*9/16:ih" in vf and "tpad=stop_mode=clone:stop_duration=0.500" in vf
+    assert "crop=ih*9/16:ih" in vf and "tpad=stop_mode=clone:stop_duration=0.600" in vf
     assert cmd.index("-display_rotation") < cmd.index("-i")
-    assert cmd[cmd.index("-t", cmd.index("-vf")) + 1] == "2.500"
+    assert cmd[cmd.index("-frames:v") + 1] == "75"
 
 
 def test_output_format_prefers_4k60_from_source(tmp_path):
@@ -62,3 +62,12 @@ def test_longform_segment_scales_from_source():
     cmd = _segment_cmd(seg, Path("src.mov"), Path("o.mkv"), "longform", False, size=(3840, 2160), fps="60000/1001")
     vf = cmd[cmd.index("-vf") + 1]
     assert "scale=3840:2160" in vf and "fps=60000/1001" in vf
+
+
+def test_snap_to_frames():
+    from matjip.render import snap
+    segs = [Segment(1, "01", 0, 2.013, 0, None, 0, "t", ""), Segment(2, "01", 0, 1.0, 0.51, None, 0, "t", "")]
+    snap(segs, "60000/1001")
+    for s in segs:
+        n = (s.length + s.freeze) * 60000 / 1001
+        assert abs(n - round(n)) < 1e-6
