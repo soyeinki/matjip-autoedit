@@ -111,15 +111,17 @@ def run(name: str, memo_path: Path | None = None) -> Path:
     memo = memo_path.read_text(encoding="utf-8")
 
     print("대본 작성 중")
-    response = client().beta.messages.create(
+    # 긴 응답도 잘리지 않도록 스트리밍으로 받는다
+    with client().beta.messages.stream(
         model=load_settings().model,
-        max_tokens=16000,
+        max_tokens=64000,
         system=SYSTEM,
         output_config={"effort": "high", "format": {"type": "json_schema", "schema": SCHEMA}},
         betas=["server-side-fallback-2026-07-01"],
         fallbacks="default",
         messages=[{"role": "user", "content": build_prompt(scenes, memo)}],
-    )
+    ) as stream:
+        response = stream.get_final_message()
     if response.stop_reason in {"refusal", "max_tokens"}:
         raise RuntimeError(f"대본 작성 실패: {response.stop_reason}")
     result = json.loads(next(b.text for b in response.content if b.type == "text"))
