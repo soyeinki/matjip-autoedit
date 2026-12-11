@@ -18,6 +18,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
+from .ingest import hwaccel_candidates
 from .workspace import Shoot, write_json
 
 FPS = "30000/1001"
@@ -71,7 +72,8 @@ def ass_subtitles(segs: list[Segment], part: str, font: str) -> str:
     w, h = SIZES[part]
     big = 1.0 if part == "longform" else 1.35
     narr_size, cap_size = int(54 * big), int(84 * big)
-    margin_v = 70 if part == "longform" else 380
+    # 쇼츠는 아래쪽 약 20%를 제목·버튼이 가리므로 내레이션을 화면 70% 높이쯤에 둔다
+    margin_v = 70 if part == "longform" else 560
     cap_margin = 70 if part == "longform" else 300
     head = f"""[Script Info]
 ScriptType: v4.00+
@@ -113,25 +115,52 @@ def _escape(text: str) -> str:
     return text.replace("\\", "\\\\").replace("{", "(").replace("}", ")").replace("\n", "\\N")
 
 
-def _segment_cmd(seg: Segment, src: Path, out: Path, part: str, ignore_rotation: bool) -> list[str]:
+SEG_ENCODERS = {
+    "libx264": ["-c:v", "libx264", "-preset:v", "veryfast", "-crf:v", "14"],
+    "h264_qsv": ["-c:v", "h264_qsv", "-preset:v", "fast", "-global_quality:v", "16", "-look_ahead:v", "0"],
+}
+FINAL_ENCODERS = {
+    "libx264": ["-c:v", "libx264", "-preset:v", "medium", "-crf:v", "18"],
+    "h264_qsv": ["-c:v", "h264_qsv", "-preset:v", "slow", "-global_quality:v", "20", "-look_ahead:v", "0"],
+}
+
+
+def _run_with_fallback(build, label: str, start: int = 0) -> int:
+    """hwaccel_candidates() 순서대로 시도하고, 성공한 순번을 돌려준다(다음 조각은 거기서부터)."""
+    cands = hwaccel_candidates()
+    last = ""
+    for i in range(start, len(cands)):
+        r = subprocess.run(build(*cands[i]), capture_output=True, text=True, encoding="utf-8", errors="replace")
+        if r.returncode == 0:
+            return i
+        last = r.stderr.strip()[-600:]
+    raise RuntimeError(f"{label} 실패: {last}")
+
+
+def _segment_cmd(seg: Segment, src: Path, out: Path, part: str, ignore_rotation: bool,
+                 hwaccel: str | None = None, encoder: str = "libx264") -> list[str]:
     w, h = SIZES[part]
     cmd = ["ffmpeg", "-y", "-v", "error"]
+    if hwaccel:
+        cmd += ["-hwaccel", hwaccel, "-hwaccel_output_format", hwaccel]
     if part == "shorts" and ignore_rotation:
         cmd += ["-display_rotation", "0"]
     cmd += ["-ss", f"{seg.start:.3f}", "-t", f"{seg.length:.3f}", "-i", str(src)]
     if part == "shorts":
         # 원본(4K 가로)에서 가운데를 세로 9:16으로 잘라 1080x1920
-        vf = f"crop=ih*9/16:ih,scale={w}:{h}:flags=lanczos"
+        vf = f"crop=ih*9/16:ih,scale={w}:{h}:flags=bicubic"
     else:
         vf = "null"
-    vf += f",fps={FPS},format=yuv420p"
+    if hwaccel:
+        vf = "hwdownload,format=p010le|nv12," + vf
+    vf += f",fps={FPS},format={'nv12' if encoder.endswith('_qsv') else 'yuv420p'}"
     af = "aresample=48000,aformat=channel_layouts=stereo"
     if seg.freeze > 0:
         vf += f",tpad=stop_mode=clone:stop_duration={seg.freeze:.3f}"
         af += f",apad=pad_dur={seg.freeze:.3f}"
     total = seg.length + seg.freeze
     cmd += ["-vf", vf, "-af", af, "-t", f"{total:.3f}",
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "14", "-c:a", "pcm_s16le", str(out)]
+            *SEG_ENCODERS[encoder], "-c:a", "pcm_s16le", str(out)]
     return cmd
 
 
@@ -152,14 +181,14 @@ def run(name: str, part: str = "longform") -> Path:
     out_dir.mkdir(exist_ok=True)
 
     # 1) 문장별 화면 조각
-    parts = []
+    parts, way = [], 0
     for s in segs:
         c = clips[s.clip_id]
         src, crop_src = _source_for(c, shoot, part)
         piece = tmp / f"{s.n:02d}.mkv"
         print(f"[{s.n}/{len(segs)}] 클립 {s.clip_id} {s.start:.1f}초부터 {s.length + s.freeze:.1f}초")
-        subprocess.run(_segment_cmd(s, src, piece, part, crop_src and c.get("ignore_rotation", False)),
-                       check=True)
+        rot = crop_src and c.get("ignore_rotation", False)
+        way = _run_with_fallback(lambda a, e: _segment_cmd(s, src, piece, part, rot, a, e), f"{s.n}번 조각", way)
         parts.append(piece)
     listing = tmp / "list.txt"
     listing.write_text("".join(f"file '{p.name}'\n" for p in parts), encoding="utf-8")
@@ -185,15 +214,28 @@ def run(name: str, part: str = "longform") -> Path:
         f"{narr_mix}amix=inputs={n}:normalize=0,aformat=channel_layouts=stereo,apad[narr]" if n else "anullsrc[narr]",
         f"[0:a]volume={AMBIENT}[amb]",
         "[amb][narr]amix=inputs=2:normalize=0:duration=first,alimiter=limit=0.95[a]",
-        "[0:v]subtitles=subs.ass[v]",
     ])
     final = out_dir / f"{part}.mp4"
-    cmd = ["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", "list.txt", *inputs,
-           "-filter_complex", graph, "-map", "[v]", "-map", "[a]", "-t", f"{total:.3f}",
-           "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p",
-           "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(final.resolve())]
+
+    def final_cmd(_accel, encoder):
+        pix = "nv12" if encoder.endswith("_qsv") else "yuv420p"
+        return ["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", "list.txt", *inputs,
+                "-filter_complex", graph + f";[0:v]subtitles=subs.ass,format={pix}[v]",
+                "-map", "[v]", "-map", "[a]", "-t", f"{total:.3f}", *FINAL_ENCODERS[encoder],
+                "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(final.resolve())]
+
     # 자막 파일 경로를 상대 경로로 쓰기 위해 tmp 폴더에서 실행 (윈도우 경로 이스케이프 회피)
-    subprocess.run(cmd, check=True, cwd=tmp)
+    cands = hwaccel_candidates()
+    last = ""
+    for accel, encoder in dict.fromkeys((None, e) for _, e in cands):
+        r = subprocess.run(final_cmd(accel, encoder), capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", cwd=tmp)
+        if r.returncode == 0:
+            print(f"최종 인코딩: {encoder}")
+            break
+        last = r.stderr.strip()[-600:]
+    else:
+        raise RuntimeError(f"최종 합치기 실패: {last}")
     write_json(out_dir / f"{part}_timeline.json", [s.__dict__ | {"voice": str(s.voice) if s.voice else None}
                                                     for s in segs])
     print(f"\n완료: {final} ({total:.1f}초)")
