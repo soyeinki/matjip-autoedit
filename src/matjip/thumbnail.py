@@ -27,7 +27,8 @@ RED, YELLOW, WHITE, BLACK = (255, 31, 75), (255, 205, 0), (255, 255, 255), (0, 0
 # 짬뽕 톤: 고추기름 빨강, 주황, 크림, 짙은 갈색 테두리
 CHILI, CHILI_DARK, ORANGE, CREAM, INK = (204, 38, 22), (120, 16, 8), (255, 176, 40), (255, 244, 220), (34, 10, 5)
 POSITIONS = ["left", "right", "bottom", "center"]
-BADGE_STYLES = ["stack", "ribbon", "seal"]
+BADGE_STYLES = ["title", "stack", "ribbon", "seal"]
+TITLE_TOP, TITLE_BOT, TITLE_RED = (255, 170, 60), (214, 40, 20), (214, 40, 20)
 
 SCHEMA = {
     "type": "object",
@@ -42,8 +43,8 @@ SCHEMA = {
                               "description": "썸네일 큰 글자 1~2줄, 한 줄에 9자 이내"},
                     "accent": {"type": "integer", "description": "노란색으로 강조할 줄 번호(0부터)"},
                     "position": {"type": "string", "enum": POSITIONS,
-                                 "description": "글자를 놓을 곳. 음식이 가려지지 않는 빈 쪽"},
-                    "badge": {"type": "string", "description": "왼쪽 위 빨간 딱지 (가게 지역·이름 등, 10자 이내)"},
+                                 "description": "기본 디자인(가게 이름 위, 문구 아래 가운데)에서는 쓰지 않음. 다른 디자인용"},
+                    "badge": {"type": "string", "description": "위쪽에 크게 넣을 '지역 가게이름' (예: 여주 유가장)"},
                     "title_idea": {"type": "string", "description": "이 썸네일에 어울리는 영상 제목 예시"},
                     "why": {"type": "string"},
                 },
@@ -60,7 +61,7 @@ SYSTEM = (
     "당신은 구독자 10만 이상 맛집 유튜브 채널의 썸네일 디자이너입니다. 번호가 붙은 프레임과 가게 메모를 보고 "
     "클릭하고 싶어지는 썸네일 후보를 서로 다른 방향으로 3개 고르세요. "
     "프레임은 음식이 크고 선명하고 먹음직스러운 것(김, 윤기, 면발, 단면)을 고르고 흔들리거나 어두운 것은 피하세요. "
-    "문구는 짧고 굵게, 한 줄 9자 이내 1~2줄. 메모에 있는 사실만 쓰고 과장·허위는 쓰지 마세요. "
+    "문구는 화면 아래 가운데에 들어가니 음식 중심이 화면 가운데~위쪽인 프레임을 고르세요. 문구는 짧고 굵게, 한 줄 9자 이내 1~2줄. 메모에 있는 사실만 쓰고 과장·허위는 쓰지 마세요. "
     "같은 프레임을 두 번 고르지 마세요. 모든 텍스트는 한국어로."
 )
 
@@ -169,6 +170,55 @@ def draw_badge(img: Image.Image, badge: str, style: str) -> None:
             draw.text((x + 35, y + 22), name, font=f, fill=CREAM)
 
 
+def _gradient_text(img: Image.Image, xy, text: str, f, top, bot, stroke: int) -> None:
+    """위→아래 색이 바뀌는 글자 + 검정 테두리 + 그림자 (채널 썸네일 기본 가게 이름)."""
+    x, y = xy
+    mask = Image.new("L", img.size, 0)
+    ImageDraw.Draw(mask).text((x, y), text, font=f, fill=255)
+    bbox = mask.getbbox()
+    if not bbox:
+        return
+    d = ImageDraw.Draw(img)
+    d.text((x + 6, y + 7), text, font=f, fill=BLACK, stroke_width=stroke, stroke_fill=BLACK)
+    d.text((x, y), text, font=f, fill=BLACK, stroke_width=stroke, stroke_fill=BLACK)
+    grad = Image.new("RGB", img.size)
+    gd = ImageDraw.Draw(grad)
+    y0, y1 = bbox[1], bbox[3]
+    for yy in range(y0, y1 + 1):
+        t = (yy - y0) / max(1, y1 - y0)
+        gd.line([(0, yy), (img.width, yy)], fill=tuple(int(a + (b - a) * t) for a, b in zip(top, bot)))
+    img.paste(grad, (0, 0), mask)
+
+
+def compose_title(img: Image.Image, spec: dict) -> Image.Image:
+    """2026-12-11 사용자가 고른 기본형: 위 가운데 큰 가게 이름, 아래 가운데 문구(흰색·노랑, 진홍 입체)."""
+    shade = Image.new("L", (W, H), 0)
+    sd = ImageDraw.Draw(shade)
+    for y in range(H):
+        top = max(0, 150 - int(y / (H * 0.32) * 150))
+        bot = max(0, 190 - int((H - 1 - y) / (H * 0.45) * 190))
+        sd.line([(0, y), (W, y)], fill=max(top, bot))
+    img = Image.composite(Image.new("RGB", (W, H), BLACK), img, shade)
+    draw = ImageDraw.Draw(img)
+
+    badge = spec.get("badge", "").strip()
+    if badge:
+        tf, _ = _fit(draw, [badge], int(W * 0.9), 132)
+        tw = draw.textlength(badge, font=tf)
+        _gradient_text(img, (int((W - tw) / 2), 22), badge, tf, TITLE_TOP, TITLE_BOT, 9)
+
+    lines = [l for l in spec["lines"] if l.strip()][:2]
+    f, size = _fit(draw, lines, int(W * 0.9), 118)
+    depth, gap = max(6, size // 14), int(size * 0.14)
+    y = H - 40 - (len(lines) * size + (len(lines) - 1) * gap)
+    for i, line in enumerate(lines):
+        tw = draw.textlength(line, font=f)
+        fill = YELLOW if i == spec.get("accent", 0) else WHITE
+        _text3d(draw, (int((W - tw) / 2), y), line, f, fill, depth, shadow=TITLE_RED, ink=BLACK)
+        y += size + gap
+    return img
+
+
 def compose(frame: Path, spec: dict, out: Path) -> Path:
     img = Image.open(frame).convert("RGB")
     scale = max(W / img.width, H / img.height)
@@ -177,6 +227,11 @@ def compose(frame: Path, spec: dict, out: Path) -> Path:
     img = img.crop((left, top, left + W, top + H))
     img = ImageEnhance.Color(img).enhance(1.18)
     img = ImageEnhance.Contrast(img).enhance(1.08)
+    if spec.get("badge_style", "title") == "title":
+        img = compose_title(img, spec)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        img.save(out, quality=92)
+        return out
 
     pos = spec.get("position", "left")
     shade = Image.new("L", (W, H), 0)
@@ -210,7 +265,7 @@ def compose(frame: Path, spec: dict, out: Path) -> Path:
 
     badge = spec.get("badge", "").strip()
     if badge:
-        draw_badge(img, badge, spec.get("badge_style", "stack"))
+        draw_badge(img, badge, spec["badge_style"])
 
     out.parent.mkdir(parents=True, exist_ok=True)
     img.save(out, quality=92)
