@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from pathlib import Path
 
@@ -27,6 +27,7 @@ class Chunk:
     start: float
     end: float
     text: str
+    words: list[tuple[float, float, str]] = field(default_factory=list)
 
 
 def norm(text: str) -> str:
@@ -47,9 +48,45 @@ def chunks_from_words(words: list[tuple[float, float, str]]) -> list[Chunk]:
         if out and start - out[-1].end < PAUSE:
             out[-1].end = end
             out[-1].text += word
+            out[-1].words.append((start, end, word))
         else:
-            out.append(Chunk(start, end, word.strip()))
+            out.append(Chunk(start, end, word.strip(), [(start, end, word)]))
     return out
+
+
+def _split(words: list[tuple[float, float, str]], first: str, second: str):
+    """쉬지 않고 이어 읽은 두 문장을 단어 경계에서 나눈다. (앞 끝, 뒤 시작, 앞 점수, 뒤 점수)"""
+    best = None
+    for k in range(1, len(words)):
+        a = similarity("".join(w[2] for w in words[:k]), first)
+        b = similarity("".join(w[2] for w in words[k:]), second)
+        if best is None or min(a, b) > min(best[2], best[3]):
+            best = (words[k - 1][1], words[k][0], a, b)
+    return best
+
+
+def _fill_run_on(lines: list[str], chunks: list[Chunk], spans: list) -> None:
+    """못 찾은 문장이 바로 앞(또는 뒤) 문장과 한 덩어리로 붙어 읽혔으면 단어 시각으로 나눈다."""
+    for i, span in enumerate(spans):
+        if span is not None:
+            continue
+        for j, first, second in ((i - 1, i - 1, i), (i + 1, i, i + 1)):
+            if not 0 <= j < len(spans) or spans[j] is None:
+                continue
+            _, s, e = spans[j]
+            words = [w for c in chunks[s:e] for w in c.words]
+            got = _split(words, lines[first], lines[second])
+            if got is None or min(got[2], got[3]) < MIN_SCORE:
+                continue
+            a_end, b_start = got[0], got[1]
+            start, end = chunks[s].start, chunks[e - 1].end
+            if j < i:
+                spans[j] = ((start, a_end, round(got[2], 2)), s, e)
+                spans[i] = ((b_start, end, round(got[3], 2)), s, e)
+            else:
+                spans[i] = ((start, a_end, round(got[2], 2)), s, e)
+                spans[j] = ((b_start, end, round(got[3], 2)), s, e)
+            break
 
 
 def align(lines: list[str], chunks: list[Chunk], max_join: int = 4) -> list[tuple[float, float, float] | None]:
@@ -57,7 +94,7 @@ def align(lines: list[str], chunks: list[Chunk], max_join: int = 4) -> list[tupl
 
     앞 문장보다 뒤에서만 찾고, 비슷한 점수면 더 나중에 읽은 것(다시 읽은 것)을 고른다.
     """
-    result: list[tuple[float, float, float] | None] = []
+    result: list = []
     floor = 0  # 다음 문장은 이 덩어리부터 찾는다
     for i, line in enumerate(lines):
         nxt = lines[i + 1] if i + 1 < len(lines) else None
@@ -86,9 +123,10 @@ def align(lines: list[str], chunks: list[Chunk], max_join: int = 4) -> list[tupl
         pick = max((c for c in cands if c[0] >= best[0] - 0.08 and c[2] <= limit),
                    key=lambda c: (c[1], c[0]), default=best)
         score, s, e = pick
-        result.append((chunks[s].start, chunks[e - 1].end, round(score, 2)))
+        result.append(((chunks[s].start, chunks[e - 1].end, round(score, 2)), s, e))
         floor = e
-    return result
+    _fill_run_on(lines, chunks, result)
+    return [r[0] if r else None for r in result]
 
 
 def transcribe(audio: Path) -> list[tuple[float, float, str]]:
@@ -130,11 +168,18 @@ def run(name: str, audio: Path, part: str = "longform") -> Path:
     lines = json.loads(script_path.read_text(encoding="utf-8"))[part]
     texts = [l["text"] for l in lines]
 
-    print(f"받아 적는 중: {audio.name} (Whisper {load_settings().whisper_model}, CPU)")
-    words = transcribe(audio)
+    tpath = shoot.root / f"transcript_{part}.json"
+    cached = json.loads(tpath.read_text(encoding="utf-8")) if tpath.exists() else None
+    stamp = {"audio": str(audio.resolve()), "size": audio.stat().st_size}
+    if isinstance(cached, dict) and cached.get("source") == stamp:
+        print(f"이전에 받아 적은 결과를 다시 씀: {tpath.name}")
+        words = [tuple(w) for w in cached["words"]]
+    else:
+        print(f"받아 적는 중: {audio.name} (Whisper {load_settings().whisper_model}, CPU)")
+        words = transcribe(audio)
     chunks = chunks_from_words(words)
-    write_json(shoot.root / f"transcript_{part}.json",
-               [{"start": c.start, "end": c.end, "text": c.text} for c in chunks])
+    write_json(tpath, {"source": stamp, "words": [list(w) for w in words],
+                       "chunks": [{"start": c.start, "end": c.end, "text": c.text} for c in chunks]})
     matches = align(texts, chunks)
 
     entries, missing = [], []
