@@ -1,0 +1,34 @@
+from matjip.voice import Chunk, align, chunks_from_words, similarity
+
+LINES = ["오늘은 여주 유가장에 왔어요.", "저희 부부 짬뽕 1등 집이에요.", "벌써 열다섯 번 넘게 왔어요."]
+
+
+def test_chunks_split_on_pause():
+    words = [(0.0, 0.4, "오늘은"), (0.5, 0.9, " 여주"), (2.0, 2.5, " 저희")]
+    chunks = chunks_from_words(words)
+    assert [c.text for c in chunks] == ["오늘은 여주", "저희"]
+
+
+def test_similarity_ignores_punctuation_and_digits():
+    assert similarity("저희 부부 짬뽕 일등 집이에요", "저희 부부 짬뽕 1등 집이에요.") > 0.85
+
+
+def test_align_keeps_last_retake_and_skips_noise():
+    chunks = [
+        Chunk(0, 2, "오늘은 여주 유가장에 왔어"),       # 실수
+        Chunk(3, 5, "아 다시"),                       # 잡음
+        Chunk(6, 8, "오늘은 여주 유가장에 왔어요"),     # 다시 읽기 → 이걸 써야 함
+        Chunk(9, 10, "저희 부부 짬뽕"),                # 문장 중간에 쉼
+        Chunk(10.7, 12, "일등 집이에요"),
+        Chunk(13, 15, "벌써 열다섯 번 넘게 왔어요"),
+    ]
+    m = align(LINES, chunks)
+    assert m[0][:2] == (6, 8)
+    assert m[1][:2] == (9, 12)
+    assert m[2][:2] == (13, 15)
+
+
+def test_align_reports_missing_line():
+    chunks = [Chunk(0, 2, "오늘은 여주 유가장에 왔어요"), Chunk(3, 5, "벌써 열다섯 번 넘게 왔어요")]
+    m = align(LINES, chunks)
+    assert m[1] is None and m[2][:2] == (3, 5)

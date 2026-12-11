@@ -1,4 +1,4 @@
-"""명령줄 진입점: doctor, probe, ingest, analyze, script."""
+"""명령줄 진입점: doctor, probe, ingest, analyze, script, voice."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import analyze, doctor, ingest, script
+from . import analyze, doctor, ingest, script, voice
 from .media import find_clips, probe
 
 
@@ -44,6 +44,10 @@ def main(argv: list[str] | None = None) -> int:
     sc = sub.add_parser("script", help="장면 목록과 맛 메모로 내레이션 대본 만들기")
     sc.add_argument("name", help="작업 이름")
     sc.add_argument("--memo", type=Path, help="맛 메모 파일 (기본: work/<이름>/memo.md)")
+    vo = sub.add_parser("voice", help="녹음한 내레이션을 대본 문장별로 잘라 정리")
+    vo.add_argument("name", help="작업 이름")
+    vo.add_argument("audio", type=Path, help="녹음 파일 (m4a, wav 등)")
+    vo.add_argument("--part", choices=["longform", "shorts"], default="longform", help="본편 또는 쇼츠")
     args = parser.parse_args(argv)
 
     if args.command == "doctor":
@@ -58,6 +62,9 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "script":
         script.run(args.name, args.memo)
+        return 0
+    if args.command == "voice":
+        voice.run(args.name, args.audio, args.part)
         return 0
     return 1
 
