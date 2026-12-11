@@ -68,7 +68,9 @@ def ffmpeg_command(clip: ClipInfo, out: Path, hwaccel: str | None = None,
         # 그래픽 칩으로 디코딩 → 필터 앞에서 일반 메모리로 내려받음 (회전·톤매핑·축소는 그대로)
         cmd += ["-hwaccel", hwaccel, "-hwaccel_output_format", hwaccel]
     if clip.ignore_rotation:
-        cmd += ["-noautorotate"]
+        # 잘못 붙은 회전 표시를 0으로 덮어써서, 자동 회전도 막고 출력 파일에도 표시가 남지 않게 한다
+        # (-noautorotate 는 표시가 출력에 그대로 옮겨져 재생기가 다시 뒤집는다)
+        cmd += ["-display_rotation", "0"]
     cmd += ["-i", str(clip.path)]
     if not clip.has_audio:
         cmd += ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"]

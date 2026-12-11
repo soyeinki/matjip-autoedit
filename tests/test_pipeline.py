@@ -129,9 +129,10 @@ def test_ingest_skips_vertical_and_clears_stale(tmp_path, monkeypatch):
 
 
 def test_noautorotate_when_flag_ignored():
-    cmd = ffmpeg_command(_clip(rotation=180, ignore_rotation=True), Path("o.mp4"))
-    assert cmd.index("-noautorotate") < cmd.index("-i")
-    assert "-noautorotate" not in ffmpeg_command(_clip(rotation=180), Path("o.mp4"))
+    cmd = ffmpeg_command(_clip(rotation=180, ignore_rotation=True), Path("o.mp4"), "qsv", "h264_qsv")
+    k = cmd.index("-display_rotation")
+    assert cmd[k + 1] == "0" and k < cmd.index("-i") and "-noautorotate" not in cmd
+    assert "-display_rotation" not in ffmpeg_command(_clip(rotation=180), Path("o.mp4"))
 
 
 def test_rotation_override_file(tmp_path, monkeypatch):
