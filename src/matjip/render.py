@@ -92,7 +92,7 @@ def ass_subtitles(segs: list[Segment], part: str, font: str) -> str:
     # 내레이션 자막: 조금 크게 + 반투명 검정 상자 배경 (사용자 요청 2026-12-12)
     narr_size, cap_size = int(64 * big), int(84 * big)
     # 쇼츠는 아래쪽 약 20%를 제목·버튼이 가리므로 내레이션을 화면 70% 높이쯤에 둔다
-    margin_v = 70 if part == "longform" else 560
+    margin_v = 70 if part == "longform" else 470  # 쇼츠: 가운데 영상 바로 아래, 하단 20%(버튼 영역)보다 위
     cap_margin = 70 if part == "longform" else 300
     head = f"""[Script Info]
 ScriptType: v4.00+
@@ -155,14 +155,14 @@ def output_format(part: str, used: list[dict], res: str = "auto",
     원칙(사용자 지시): 촬영 원본 화질을 떨어뜨리지 않는다.
     - 해상도: 쓰는 원본 중 가장 큰 것에 맞춘다 (4K가 하나라도 있으면 4K, 작은 클립은 키움)
     - fps: 50fps 이상 원본이 하나라도 있으면 59.94fps
-    - 쇼츠: 4K 원본이면 가운데를 1216x2160으로 잘라 그대로 씀 (축소 없음)
+    - 쇼츠: 세로 화면 가운데에 가로 영상을 비율 그대로, 뒤는 흐린 배경. 4K 원본이면 2160x3840 캔버스
     """
     from_src = bool(used) and all(_source_ok(c, shoot) for c in used)
     hi_fps = any(float(c.get("source_fps") or 0) >= 50 for c in used) if from_src else False
     fps = "60000/1001" if hi_fps and res != "1080" else FPS
     tall = max((_height(c) for c in used), default=0) if from_src else 1080
     if part == "shorts":
-        return ((1216, 2160) if tall >= 2160 and res != "1080" else SIZES["shorts"]), fps, True
+        return ((2160, 3840) if tall >= 2160 and res != "1080" else SIZES["shorts"]), fps, True
     if res == "4k" or (res == "auto" and tall >= 2160):
         return (3840, 2160), fps, True
     return SIZES["longform"], fps, from_src
@@ -205,8 +205,13 @@ def _segment_cmd(seg: Segment, src: Path, out: Path, part: str, ignore_rotation:
         cmd += ["-display_rotation", "0"]
     cmd += ["-ss", f"{seg.start:.3f}", "-t", f"{seg.length:.3f}", "-i", str(src)]
     if part == "shorts":
-        # 원본 가로 화면 가운데를 세로 9:16으로 잘라냄 (4K 원본이면 1216x2160 그대로, 축소 없음)
-        vf = f"crop=ih*9/16:ih,scale={w}:{h}:flags=lanczos"
+        # 가로 화면을 자르지 않고 비율 그대로 가운데에, 뒤에는 같은 화면을 흐리게 크게 깐다 (사용자 요청 2026-12-12)
+        # 배경은 작게 줄여 흐린 뒤 키워서 빠르게, 가운데 화면은 lanczos로 선명하게
+        vf = (f"split=2[bgs][fgs];"
+              f"[bgs]scale={w // 8}:{h // 8}:force_original_aspect_ratio=increase,crop={w // 8}:{h // 8},"
+              f"boxblur=8:2,scale={w}:{h}:flags=bicubic,eq=brightness=-0.12[bg];"
+              f"[fgs]scale={w}:-2:flags=lanczos[fg];"
+              f"[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1")
     else:
         vf = (f"scale={w}:{h}:force_original_aspect_ratio=decrease:flags=bicubic,"
               f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1")

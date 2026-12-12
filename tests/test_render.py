@@ -40,7 +40,7 @@ def test_shorts_crop_and_freeze():
     seg = Segment(1, "01", 1.0, 2.0, 0.5, None, 0, "t", "")
     cmd = _segment_cmd(seg, Path("src.mov"), Path("o.mkv"), "shorts", True)
     vf = cmd[cmd.index("-vf") + 1]
-    assert "crop=ih*9/16:ih" in vf and "tpad=stop_mode=clone:stop_duration=0.600" in vf
+    assert "overlay=(W-w)/2:(H-h)/2" in vf and "boxblur" in vf and "tpad=stop_mode=clone:stop_duration=0.600" in vf
     assert cmd.index("-display_rotation") < cmd.index("-i")
     assert cmd[cmd.index("-frames:v") + 1] == "75"
 
@@ -55,7 +55,7 @@ def test_output_format_prefers_4k60_from_source(tmp_path):
     # 원칙: 4K·60fps 원본이 하나라도 있으면 낮추지 않는다
     assert output_format("longform", [c4k, c1080]) == ((3840, 2160), "60000/1001", True)
     assert output_format("longform", [c1080]) == ((1920, 1080), "30000/1001", True)
-    assert output_format("shorts", [c4k]) == ((1216, 2160), "60000/1001", True)
+    assert output_format("shorts", [c4k]) == ((2160, 3840), "60000/1001", True)
     hdr = {**c4k, "hdr": True}
     assert output_format("longform", [hdr])[2] is True   # HDR도 원본에서 (톤매핑)
     missing = {**c4k, "source": str(tmp_path / "none.mp4")}
