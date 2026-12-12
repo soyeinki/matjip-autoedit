@@ -201,6 +201,22 @@ def _gradient_text(img: Image.Image, xy, text: str, f, top, bot, stroke: int) ->
     img.paste(grad, (0, 0), mask)
 
 
+def shorts_title(name: str, size: tuple[int, int], out: Path) -> Path:
+    """쇼츠 위쪽 흐린 배경에 얹을 큰 상호 (썸네일과 같은 주황~진홍 글자, 검정 테두리). 투명 PNG."""
+    w, h = size
+    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    scale = w / 1080
+    f, fs = _fit(draw, [name], int(w * 0.86), int(190 * scale))
+    tw = draw.textlength(name, font=f)
+    video_top = (h - w * 9 / 16) / 2          # 가운데 가로 영상의 위쪽 끝
+    y = int(video_top / 2 - fs * 0.62)         # 위쪽 흐린 영역의 가운데
+    _gradient_text(img, (int((w - tw) / 2), y), name, f, TITLE_TOP, TITLE_BOT, max(6, int(11 * scale)))
+    out.parent.mkdir(parents=True, exist_ok=True)
+    img.save(out)
+    return out
+
+
 def compose_title(img: Image.Image, spec: dict) -> Image.Image:
     """2026-12-11 사용자가 고른 기본형: 위 가운데 큰 가게 이름, 아래 가운데 문구(흰색·노랑, 진홍 입체)."""
     shade = Image.new("L", (W, H), 0)

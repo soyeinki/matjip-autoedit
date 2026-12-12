@@ -232,6 +232,13 @@ def _segment_cmd(seg: Segment, src: Path, out: Path, part: str, ignore_rotation:
     return cmd
 
 
+def _restaurant(shoot: Shoot) -> str:
+    try:
+        return json.loads(shoot.scenes_path.read_text(encoding="utf-8")).get("summary", {}).get("restaurant", "")
+    except (FileNotFoundError, ValueError):
+        return ""
+
+
 def run(name: str, part: str = "longform", res: str = "auto") -> Path:
     shoot = Shoot(name)
     manifest = shoot.load_manifest()
@@ -291,10 +298,21 @@ def run(name: str, part: str = "longform", res: str = "auto") -> Path:
     ])
     final = out_dir / f"{part}.mp4"
 
+    # 쇼츠: 위쪽 흐린 배경에 큰 상호 (사용자 요청 2026-12-12)
+    title_in, vchain = [], "[0:v]"
+    store = shoot.episode().get("store") or _restaurant(shoot)
+    if part == "shorts" and store:
+        from .thumbnail import shorts_title
+        png = shorts_title(store, size, tmp / "title.png")
+        title_in = ["-i", png.name]
+        vchain = f"[0:v][{1 + len(inputs) // 2}:v]overlay=0:0,"
+    else:
+        vchain = "[0:v]"
+
     def final_cmd(_accel, encoder):
         pix = "nv12" if encoder.endswith("_qsv") else "yuv420p"
-        return ["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", "list.txt", *inputs,
-                "-filter_complex", graph + f";[0:v]subtitles=subs.ass,format={pix}[v]",
+        return ["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", "list.txt", *inputs, *title_in,
+                "-filter_complex", graph + f";{vchain}subtitles=subs.ass,format={pix}[v]",
                 "-map", "[v]", "-map", "[a]", "-t", f"{total:.3f}", *FINAL_ENCODERS[encoder],
                 "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(final.resolve())]
 
