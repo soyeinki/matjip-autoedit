@@ -52,7 +52,12 @@ def test_output_format_prefers_4k60_from_source(tmp_path):
     c4k = {"source": str(src), "hdr": False, "source_size": "3840x2160", "source_fps": 59.94}
     assert output_format("longform", [c4k]) == ((3840, 2160), "60000/1001", True)
     c1080 = {**c4k, "source_size": "1920x1080", "source_fps": 29.97}
-    assert output_format("longform", [c4k, c1080]) == ((1920, 1080), "30000/1001", True)
+    # 원칙: 4K·60fps 원본이 하나라도 있으면 낮추지 않는다
+    assert output_format("longform", [c4k, c1080]) == ((3840, 2160), "60000/1001", True)
+    assert output_format("longform", [c1080]) == ((1920, 1080), "30000/1001", True)
+    assert output_format("shorts", [c4k]) == ((1216, 2160), "60000/1001", True)
+    hdr = {**c4k, "hdr": True}
+    assert output_format("longform", [hdr])[2] is True   # HDR도 원본에서 (톤매핑)
     missing = {**c4k, "source": str(tmp_path / "none.mp4")}
     assert output_format("longform", [missing])[2] is False
 

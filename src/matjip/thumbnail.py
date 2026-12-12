@@ -88,19 +88,21 @@ def candidate_times(scenes: dict, limit: int = 8) -> list[tuple[str, float]]:
     return uniq
 
 
-def grab(clip: Path, t: float, out: Path, ignore_rotation: bool = False) -> Path:
+def grab(clip: Path, t: float, out: Path, ignore_rotation: bool = False, hdr: bool = False) -> Path:
+    from .ingest import TONEMAP
     out.parent.mkdir(parents=True, exist_ok=True)
     rot = ["-display_rotation", "0"] if ignore_rotation else []
+    vf = (TONEMAP + "," if hdr else "") + "format=yuvj420p"
     subprocess.run(["ffmpeg", "-y", "-v", "error", *rot, "-ss", f"{t:.2f}", "-i", str(clip), "-frames:v", "1",
-                    "-vf", "format=yuvj420p", "-q:v", "2", str(out)], check=True)
+                    "-vf", vf, "-q:v", "2", str(out)], check=True)
     return out
 
 
 def grab_best(shoot: Shoot, clip: dict, t: float, out: Path) -> Path:
-    """썸네일용 프레임은 화질을 위해 원본(4K)에서 뽑는다. 원본이 없거나 HDR이면 정리된 클립에서."""
+    """썸네일용 프레임은 화질을 위해 원본(4K)에서 뽑는다. 원본이 없을 때만 분석용 사본에서."""
     from .render import _source_ok, _source_path
     if _source_ok(clip, shoot):
-        return grab(_source_path(clip, shoot), t, out, clip.get("ignore_rotation", False))
+        return grab(_source_path(clip, shoot), t, out, clip.get("ignore_rotation", False), bool(clip.get("hdr")))
     return grab(shoot.clips_dir / clip["file"], t, out)
 
 

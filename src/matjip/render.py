@@ -18,7 +18,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from .ingest import hwaccel_candidates
+from .ingest import TONEMAP, hwaccel_candidates
 from .workspace import Shoot, write_json
 
 FPS = "30000/1001"
@@ -131,37 +131,41 @@ def _source_path(clip: dict, shoot: Shoot | None = None) -> Path:
 
 
 def _source_ok(clip: dict, shoot: Shoot | None = None) -> bool:
-    return _source_path(clip, shoot).is_file() and not clip.get("hdr")
+    return _source_path(clip, shoot).is_file()
 
 
 def _source_for(clip: dict, shoot: Shoot, from_source: bool) -> tuple[Path, bool]:
-    """화질을 위해 원본에서 바로 만든다. 원본이 없거나 HDR이면 정리된 1080p 클립을 쓴다."""
+    """원칙: 완성본은 항상 촬영 원본에서 바로 만든다 (원본이 없을 때만 분석용 1080p 사본)."""
     if from_source and _source_ok(clip, shoot):
         return _source_path(clip, shoot), True
     return shoot.clips_dir / clip["file"], False
+
+
+def _height(c: dict) -> int:
+    try:
+        return min(int(v) for v in str(c.get("source_size", "0x0")).split("x"))
+    except ValueError:
+        return 0
 
 
 def output_format(part: str, used: list[dict], res: str = "auto",
                   shoot: Shoot | None = None) -> tuple[tuple[int, int], str, bool]:
     """(가로, 세로), fps, 원본 사용 여부.
 
-    본편: 원본이 모두 4K·SDR이면 4K, 원본이 모두 50fps 이상이면 59.94fps (유튜브는 4K 업로드를 훨씬 좋은 화질로 처리)
-    쇼츠: 1080x1920, 원본에서 세로로 잘라냄
+    원칙(사용자 지시): 촬영 원본 화질을 떨어뜨리지 않는다.
+    - 해상도: 쓰는 원본 중 가장 큰 것에 맞춘다 (4K가 하나라도 있으면 4K, 작은 클립은 키움)
+    - fps: 50fps 이상 원본이 하나라도 있으면 59.94fps
+    - 쇼츠: 4K 원본이면 가운데를 1216x2160으로 잘라 그대로 씀 (축소 없음)
     """
-    all_src = bool(used) and all(_source_ok(c, shoot) for c in used)
-    hi_fps = all_src and all(float(c.get("source_fps") or 0) >= 50 for c in used)
-    fps = "60000/1001" if hi_fps else FPS
+    from_src = bool(used) and all(_source_ok(c, shoot) for c in used)
+    hi_fps = any(float(c.get("source_fps") or 0) >= 50 for c in used) if from_src else False
+    fps = "60000/1001" if hi_fps and res != "1080" else FPS
+    tall = max((_height(c) for c in used), default=0) if from_src else 1080
     if part == "shorts":
-        return SIZES["shorts"], fps, True
-    def height(c):
-        try:
-            return min(int(v) for v in str(c.get("source_size", "0x0")).split("x"))
-        except ValueError:
-            return 0
-    big = all_src and all(height(c) >= 2160 for c in used)
-    if res == "4k" or (res == "auto" and big):
+        return ((1216, 2160) if tall >= 2160 and res != "1080" else SIZES["shorts"]), fps, True
+    if res == "4k" or (res == "auto" and tall >= 2160):
         return (3840, 2160), fps, True
-    return SIZES["longform"], fps if res != "1080" else FPS, all_src
+    return SIZES["longform"], fps, from_src
 
 
 def _escape(text: str) -> str:
@@ -192,7 +196,7 @@ def _run_with_fallback(build, label: str, start: int = 0) -> int:
 
 def _segment_cmd(seg: Segment, src: Path, out: Path, part: str, ignore_rotation: bool,
                  hwaccel: str | None = None, encoder: str = "libx264",
-                 size: tuple[int, int] | None = None, fps: str = FPS) -> list[str]:
+                 size: tuple[int, int] | None = None, fps: str = FPS, hdr: bool = False) -> list[str]:
     w, h = size or SIZES[part]
     cmd = ["ffmpeg", "-y", "-v", "error"]
     if hwaccel:
@@ -201,11 +205,13 @@ def _segment_cmd(seg: Segment, src: Path, out: Path, part: str, ignore_rotation:
         cmd += ["-display_rotation", "0"]
     cmd += ["-ss", f"{seg.start:.3f}", "-t", f"{seg.length:.3f}", "-i", str(src)]
     if part == "shorts":
-        # 원본(4K 가로)에서 가운데를 세로 9:16으로 잘라 1080x1920
-        vf = f"crop=ih*9/16:ih,scale={w}:{h}:flags=bicubic"
+        # 원본 가로 화면 가운데를 세로 9:16으로 잘라냄 (4K 원본이면 1216x2160 그대로, 축소 없음)
+        vf = f"crop=ih*9/16:ih,scale={w}:{h}:flags=lanczos"
     else:
         vf = (f"scale={w}:{h}:force_original_aspect_ratio=decrease:flags=bicubic,"
               f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1")
+    if hdr:  # 아이폰 HDR 등은 원본 해상도 그대로 SDR로 톤매핑
+        vf = TONEMAP + ",format=yuv420p," + vf
     if hwaccel:
         vf = "hwdownload,format=p010le|nv12," + vf
     vf += f",fps={fps},format={'nv12' if encoder.endswith('_qsv') else 'yuv420p'}"
@@ -240,7 +246,7 @@ def run(name: str, part: str = "longform", res: str = "auto") -> Path:
     size, fps, from_source = output_format(part, [clips[s.clip_id] for s in segs], res, shoot)
     snap(segs, fps)
     print(f"출력: {size[0]}x{size[1]}, {'59.94' if fps.startswith('60000') else '29.97'}fps, "
-          f"{'원본에서 바로' if from_source else '정리된 1080p 클립에서'}")
+          f"{'원본에서 바로' if from_source else '원본이 없어 분석용 1080p 사본에서 (화질 낮음!)'}")
 
     # 1) 문장별 화면 조각
     parts, way = [], 0
@@ -250,7 +256,8 @@ def run(name: str, part: str = "longform", res: str = "auto") -> Path:
         piece = tmp / f"{s.n:02d}.mkv"
         print(f"[{s.n}/{len(segs)}] 클립 {s.clip_id} {s.start:.1f}초부터 {s.length + s.freeze:.1f}초")
         rot = crop_src and c.get("ignore_rotation", False)
-        way = _run_with_fallback(lambda a, e: _segment_cmd(s, src, piece, part, rot, a, e, size, fps), f"{s.n}번 조각", way)
+        way = _run_with_fallback(lambda a, e: _segment_cmd(s, src, piece, part, rot, a, e, size, fps,
+                                                                crop_src and bool(c.get("hdr"))), f"{s.n}번 조각", way)
         parts.append(piece)
     listing = tmp / "list.txt"
     listing.write_text("".join(f"file '{p.name}'\n" for p in parts), encoding="utf-8")
