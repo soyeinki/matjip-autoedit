@@ -89,7 +89,8 @@ def _ts(t: float) -> str:
 def ass_subtitles(segs: list[Segment], part: str, font: str) -> str:
     w, h = SIZES[part]
     big = 1.0 if part == "longform" else 1.35
-    narr_size, cap_size = int(54 * big), int(84 * big)
+    # 내레이션 자막: 조금 크게 + 반투명 검정 상자 배경 (사용자 요청 2026-12-12)
+    narr_size, cap_size = int(64 * big), int(84 * big)
     # 쇼츠는 아래쪽 약 20%를 제목·버튼이 가리므로 내레이션을 화면 70% 높이쯤에 둔다
     margin_v = 70 if part == "longform" else 560
     cap_margin = 70 if part == "longform" else 300
@@ -102,7 +103,7 @@ ScaledBorderAndShadow: yes
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Narr,{font},{narr_size},&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,1,0,0,0,100,100,0,0,1,4,1,2,80,80,{margin_v},1
+Style: Narr,{font},{narr_size},&H00FFFFFF,&H00FFFFFF,&H70000000,&H70000000,1,0,0,0,100,100,0,0,3,14,0,2,80,80,{margin_v},1
 Style: Cap,{font},{cap_size},&H0000E5FF,&H0000E5FF,&H00000000,&H64000000,1,0,0,0,100,100,0,0,1,6,2,8,60,60,{cap_margin},1
 
 [Events]
