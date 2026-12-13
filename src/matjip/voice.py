@@ -194,7 +194,8 @@ def run(name: str, audio: Path, part: str = "longform") -> Path:
         start, end, score = m
         out = shoot.root / "lines" / f"{part}_{n:02d}.wav"
         cut_line(audio, start, end, out)
-        entries.append({"n": n, "text": line["text"], "found": True, "score": score,
+        spoken = "".join(w for ws, we, w in words if ws >= start - 0.05 and we <= end + 0.05).strip()
+        entries.append({"n": n, "text": line["text"], "found": True, "score": score, "spoken": spoken,
                         "source_start": round(start, 2), "source_end": round(end, 2),
                         "file": str(out.relative_to(shoot.root)), "duration": duration(out)})
 
@@ -207,4 +208,9 @@ def run(name: str, audio: Path, part: str = "longform") -> Path:
         print(f"확인 권장(대본과 조금 다르게 들림): {low}")
     if missing:
         print(f"못 찾은 문장: {missing} → 이 문장만 따로 녹음해 다시 실행하세요")
+    try:  # 녹음할 때마다 운영자 말투를 배워 다음 대본에 반영 (실패해도 녹음 정리는 그대로)
+        from . import style
+        style.learn(name)
+    except Exception as exc:
+        print(f"말투 학습 건너뜀: {exc}")
     return path

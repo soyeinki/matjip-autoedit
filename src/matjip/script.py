@@ -68,7 +68,9 @@ def build_prompt(scenes: dict, memo: str) -> str:
     tops = "\n".join(f"- {m['clip']} {m['start']:.1f}~{m['end']:.1f}초: {m['reason']}"
                      for m in summary.get("top_moments", []))
     dups = "\n".join(f"- {', '.join(d['clips'])} → {d['keep']}: {d['note']}" for d in summary.get("duplicates", []))
+    from .style import prompt_block
     return (
+        prompt_block() +
         f"## 맛 메모 (운영자 작성)\n{memo.strip()}\n\n"
         f"## 촬영 흐름\n{summary.get('flow', '')}\n\n"
         f"## 쓸 수 있는 장면 (클립 id, 구간, 종류, 하이라이트, 설명)\n{_footage_brief(scenes)}\n\n"

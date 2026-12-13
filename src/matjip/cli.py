@@ -60,6 +60,8 @@ def main(argv: list[str] | None = None) -> int:
     re_.add_argument("--part", choices=["longform", "shorts"], default="longform", help="본편 또는 쇼츠")
     re_.add_argument("--res", choices=["auto", "4k", "1080"], default="auto",
                      help="본편 해상도 (auto: 원본이 4K면 4K)")
+    st = sub.add_parser("style", help="운영자 말투 보기 / 영상 녹음으로 다시 학습")
+    st.add_argument("name", nargs="?", help="다시 학습할 영상 (생략하면 지금까지 배운 말투 보기)")
     th = sub.add_parser("thumbnail", help="썸네일 후보 만들기")
     th.add_argument("name", help="작업 이름")
     th.add_argument("--rerender", action="store_true", help="thumbs.json 을 고친 뒤 그림만 다시 만들기")
@@ -97,6 +99,10 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "render":
         render.run(args.name, args.part, args.res)
+        return 0
+    if args.command == "style":
+        from . import style
+        style.learn(args.name) if args.name else style.show()
         return 0
     if args.command == "thumbnail":
         if args.styles:

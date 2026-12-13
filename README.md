@@ -99,6 +99,7 @@ matjip probe "D:\맛집\2026-12-10_가게이름"
 | `matjip script <작업이름>` | `work/<작업이름>/memo.md` 의 맛 메모와 장면 목록으로 녹음용 대본(`script.md`) 생성 |
 | `matjip voice <작업이름> <녹음파일> [--part shorts]` | 녹음을 받아 적어 대본 문장별로 자르고(다시 읽은 문장은 마지막 것 사용) 음량을 맞춤. 결과는 `lines\` 와 `voice_<part>.json` |
 | `matjip render <작업이름> [--part shorts] [--res auto\|4k\|1080]` | 클립·녹음·자막을 합쳐 `out\longform.mp4`(원본이 4K면 원본에서 바로 4K, 60fps 원본이면 59.94fps) 또는 `out\shorts.mp4`(가로 영상을 비율 그대로 세로 화면 가운데에, 뒤는 흐린 배경. 4K 원본이면 2160x3840)를 만듦. 현장음은 작게 깔고 내레이션을 얹음. 글꼴은 `.env` 의 `MATJIP_FONT`(기본 맑은 고딕) |
+| `matjip style [작업이름]` | 운영자가 대본과 다르게 읽은 부분으로 배운 말투 보기 / 다시 학습. 녹음을 정리할 때마다 자동으로 학습되고(`work\_말투\말투.md`), 다음 대본부터 그 말투로 씀 |
 | `matjip thumbnail <작업이름> [--rerender]` | 베스트 장면 프레임을 Claude가 보고 썸네일 후보 3개(장면+문구+제목 예시)를 골라 `out\thumbs\thumb_N.jpg`(1280x720)와 모아보기 `thumbs_all.jpg` 생성. 문구를 바꾸려면 `thumbs.json` 을 고치고 `--rerender` |
 | `matjip analyze <작업이름>` | 클립마다 대표 프레임을 Claude에게 보내 장면 목록(`work/<작업이름>/scenes.md`) 생성 |
 
