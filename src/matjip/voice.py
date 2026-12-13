@@ -132,6 +132,78 @@ def align(lines: list[str], chunks: list[Chunk], max_join: int = 4) -> list[tupl
     return [r[0] if r else None for r in result]
 
 
+def align_words(lines: list[str], words: list[tuple[float, float, str]],
+                retake_bonus: float = 0.02) -> list[tuple[float, float, float] | None]:
+    """단어 단위로 대본 전체를 순서대로 맞춘다 (쉼 없이 이어 읽어도 됨).
+
+    문장마다 연속한 단어 구간 하나를 고르고, 구간들은 대본 순서대로 겹치지 않는다.
+    구간 밖 단어(잡담, 덧붙인 말, 앞서 실수한 읽기)는 건너뛴다. 전체 유사도 합이 최대가 되도록
+    동적 계획법으로 고르며, 같은 문장을 다시 읽었으면 뒤쪽(마지막으로 읽은 것)을 조금 더 쳐준다.
+    """
+    toks = [norm(w[2]) for w in words]
+    W, N = len(words), len(lines)
+    targets = [norm(l) for l in lines]
+    NEG = float("-inf")
+    # best[i][j]: 앞 i문장을 단어 j개 안에서 맞췄을 때 최고 점수, back 에 선택 기록
+    best = [[0.0] * (W + 1)] + [[NEG] * (W + 1) for _ in range(N)]
+    back: list[list[tuple | None]] = [[None] * (W + 1) for _ in range(N + 1)]
+    for i in range(1, N + 1):
+        tgt = targets[i - 1]
+        L = max(1, len(tgt))
+        sm = SequenceMatcher(None, "", tgt, autojunk=False)
+        row, prev = best[i], best[i - 1]
+        for j in range(W + 1):
+            # 1) 이 문장을 못 찾은 것으로 두거나 2) j번째 단어를 건너뜀
+            cand, how = prev[j], ("skip_line",)
+            if j > 0 and row[j - 1] > cand:
+                cand, how = row[j - 1], ("skip_word",)
+            # 3) 문장 i 를 words[a:j] 에 맞춤
+            span = ""
+            for a in range(j - 1, -1, -1):
+                span = toks[a] + span
+                if len(span) > L * 1.8 + 4:
+                    break
+                if len(span) < L * 0.5 or prev[a] == NEG:
+                    continue
+                sm.set_seq1(span)
+                if sm.quick_ratio() < MIN_SCORE:
+                    continue
+                r = sm.ratio()
+                if r < MIN_SCORE:
+                    continue
+                score = prev[a] + r + retake_bonus * (a / max(1, W))
+                if score > cand:
+                    cand, how = score, ("take", a, round(r, 2))
+            row[j], back[i][j] = cand, how
+    # 되짚기
+    spans: list[tuple[int, int, float] | None] = [None] * N
+    i, j = N, W
+    while i > 0:
+        how = back[i][j]
+        if how is None or how[0] == "skip_line":
+            i -= 1
+        elif how[0] == "skip_word":
+            j -= 1
+        else:
+            a, r = how[1], how[2]
+            spans[i - 1] = (a, j, r)
+            i, j = i - 1, a
+    # 유사도만 보면 문장 끝의 바꿔 읽은 말("예술입니다")이 잘려 나가기 쉽다.
+    # 쉬지 않고 이어진 뒤쪽 단어는 다음 문장 시작 전까지 이 문장에 붙인다 (덧붙인 말도 앞 문장 끝에 붙음).
+    found = [k for k, sp in enumerate(spans) if sp]
+    for n, k in enumerate(found):
+        a, b, r = spans[k]
+        limit = spans[found[n + 1]][0] if n + 1 < len(found) else W
+        while b < limit and words[b][0] - words[b - 1][1] < PAUSE:
+            b += 1
+        if n == 0:
+            while a > 0 and words[a][0] - words[a - 1][1] < PAUSE:
+                a -= 1
+        spans[k] = (a, b, r)
+    return [(words[a][0], words[b - 1][1], r) if sp else None
+            for sp, (a, b, r) in ((sp, sp or (0, 1, 0)) for sp in spans)]
+
+
 def transcribe(audio: Path) -> list[tuple[float, float, str]]:
     from faster_whisper import WhisperModel
 
@@ -183,7 +255,8 @@ def run(name: str, audio: Path, part: str = "longform") -> Path:
     chunks = chunks_from_words(words)
     write_json(tpath, {"source": stamp, "words": [list(w) for w in words],
                        "chunks": [{"start": c.start, "end": c.end, "text": c.text} for c in chunks]})
-    matches = align(texts, chunks)
+    # 단어 단위 전체 맞춤 (쉼 없이 이어 읽어도 문장별로 나뉨)
+    matches = align_words(texts, words)
 
     entries, missing = [], []
     for n, (line, m) in enumerate(zip(lines, matches), start=1):

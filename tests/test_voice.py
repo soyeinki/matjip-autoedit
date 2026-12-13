@@ -53,3 +53,42 @@ def test_split_point_prefers_sum_and_breath_gap():
     m = align(lines, chunks_from_words(words))
     assert m[0][:2] == (16.57, 19.89)
     assert m[1][:2] == (20.35, 23.65)
+
+
+def _words(text_times):
+    out, t = [], 0.0
+    for item in text_times:
+        if isinstance(item, (int, float)):
+            t += item          # 쉼
+            continue
+        for w in item.split():
+            out.append((round(t, 2), round(t + 0.3, 2), " " + w))
+            t += 0.35
+    return out
+
+
+def test_align_words_run_on_many_sentences_with_rephrasing():
+    from matjip.voice import align_words
+    lines = ["오늘은 여주 유가장에 왔어요.", "반찬부터 간이 정말 완벽해요.", "다음은 닭조림, 양념이 반짝반짝 윤기가 돌아요.",
+             "이것도 간이 딱 맞아요.", "그리고 수육. 이건 진짜 미쳤어요."]
+    # 쉼 없이 이어 읽고, 말투를 바꾸고, 중간에 덧붙인 말이 있음
+    words = _words(["오늘은 여주 유가장에 왔습니다 반찬부터 간이 정말 완벽합니다 다음은 닭조림 양념이 반짝반짝 윤기가 돕니다",
+                    "이거 진짜 엄청 큽니다 이것도 간이 예술입니다 그리고 수육 이거 진짜 미쳤습니다"])
+    m = align_words(lines, words)
+    assert all(x is not None for x in m)
+    starts = [x[0] for x in m]
+    assert starts == sorted(starts)
+    spoken = lambda k: "".join(w for s, e, w in words if s >= m[k][0] and e <= m[k][1])
+    assert "반찬부터" in spoken(1) and "닭조림" not in spoken(1)
+    assert "엄청" not in spoken(3) and "예술" in spoken(3)
+    assert "미쳤습니다" in spoken(4)
+
+
+def test_align_words_takes_last_retake():
+    from matjip.voice import align_words
+    lines = ["오늘은 여주 유가장에 왔어요.", "저희 부부 짬뽕 일등 집이에요."]
+    words = _words(["오늘은 여주 유가장에 왔어", 1.0, "아 다시", 1.0, "오늘은 여주 유가장에 왔어요", 0.8,
+                    "저희 부부 짬뽕 일등 집이에요"])
+    m = align_words(lines, words)
+    first_take_end = words[3][1]
+    assert m[0][0] > first_take_end
