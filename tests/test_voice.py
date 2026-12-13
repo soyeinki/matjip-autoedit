@@ -92,3 +92,24 @@ def test_align_words_takes_last_retake():
     m = align_words(lines, words)
     first_take_end = words[3][1]
     assert m[0][0] > first_take_end
+
+
+def test_align_words_split_uses_breath_gap():
+    from matjip.voice import align_words
+    lines = ["맵기 단계가 여섯 개나 돼요.", "아내는 2단계, 저는 1단계예요."]
+    words = [(16.57, 17.4, "맵기"), (17.47, 18.0, " 단계가"), (18.01, 19.89, " 6개나"), (19.89, 19.89, " 돼요"),
+             (20.35, 21.05, " 안에는"), (21.05, 21.9, " 2단계,"), (21.93, 22.2, " 저는"), (22.25, 23.65, " 1단계에요")]
+    m = align_words(lines, words)
+    assert m[0][:2] == (16.57, 19.89)
+    assert m[1][:2] == (20.35, 23.65)
+
+
+def test_align_words_misheard_first_word_moves_to_next_line():
+    from matjip.voice import align_words
+    lines = ["예약하면서 먹고 싶은 음식을 말씀드리면 그걸 해 주시기도 해요.",
+             "전용 주차장은 없어서 골목에 대셔야 하고요, 저녁엔 거의 늘 웨이팅이라 예약하고 가시는 게 편해요."]
+    words = _words(["예약하면서 먹고 싶은 음식을 말씀드리면 그걸 해 주시기도 해요", 0.3,
+                    "저녁 주차장은 없어서 골목에 대셔야 되구요 저녁엔 거의 늘 웨이팅이라 예약하고 가시는 게 좋습니다"])
+    m = align_words(lines, words)
+    second_start = [w for w in words if w[2] == " 저녁"][0][0]
+    assert m[1][0] == second_start

@@ -42,6 +42,12 @@ def similarity(a: str, b: str) -> float:
     return SequenceMatcher(None, a, b).ratio()
 
 
+def _matched(a: str, b: str) -> int:
+    """두 글의 공통 글자 수 (순서 유지)."""
+    a, b = norm(a), norm(b)
+    return sum(m.size for m in SequenceMatcher(None, a, b, autojunk=False).get_matching_blocks())
+
+
 def chunks_from_words(words: list[tuple[float, float, str]]) -> list[Chunk]:
     out: list[Chunk] = []
     for start, end, word in words:
@@ -200,6 +206,29 @@ def align_words(lines: list[str], words: list[tuple[float, float, str]],
             while a > 0 and words[a][0] - words[a - 1][1] < PAUSE:
                 a -= 1
         spans[k] = (a, b, r)
+    # 붙어 있는 두 문장의 경계는 경계 근처에서 '두 문장 점수 합 + 숨 쉰 틈'이 가장 좋은 곳으로 다시 고른다
+    # (받아쓰기 오류로 다음 문장 첫 단어가 앞 문장 끝에 붙는 경우 등)
+    for n in range(len(found) - 1):
+        k1, k2 = found[n], found[n + 1]
+        a1, b1, r1 = spans[k1]
+        a2, b2, r2 = spans[k2]
+        if b1 != a2:
+            continue
+        best_cut, best_rank, base = b1, None, None
+        # 지금 경계(덧붙인 말은 앞 문장에)를 먼저 넣고, 확실히 더 나은 곳이 있을 때만 옮긴다
+        cuts = [b1] + [c for c in range(max(a1 + 1, b1 - 6), min(b2 - 1, b1 + 6) + 1) if c != b1]
+        for cut in cuts:
+            sx, sy = "".join(w[2] for w in words[a1:cut]), "".join(w[2] for w in words[cut:b2])
+            x, y = similarity(sx, lines[k1]), similarity(sy, lines[k2])
+            gap = max(0.0, words[cut][0] - words[cut - 1][1])
+            rank = _matched(sx, lines[k1]) + _matched(sy, lines[k2]) + 0.5 * (x + y) + 2 * min(gap, 0.5)
+            if base is None:
+                base = rank
+                best_cut, best_rank, nr1, nr2 = cut, rank, round(x, 2), round(y, 2)
+            elif rank > best_rank and rank > base + 0.5:
+                best_cut, best_rank, nr1, nr2 = cut, rank, round(x, 2), round(y, 2)
+        if best_rank is not None:
+            spans[k1], spans[k2] = (a1, best_cut, nr1), (best_cut, b2, nr2)
     return [(words[a][0], words[b - 1][1], r) if sp else None
             for sp, (a, b, r) in ((sp, sp or (0, 1, 0)) for sp in spans)]
 
